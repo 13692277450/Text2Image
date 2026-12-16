@@ -1,0 +1,91 @@
+torchvision.datasets 内置的数据集按任务类型划分，以下是完整列表及中文注释（基于官方文档）。
+
+图像分类
+数据集	注释
+Caltech101	Caltech 101 物体分类数据集
+Caltech256	Caltech 256 物体分类数据集
+CelebA	大规模 CelebFaces 人脸属性数据集
+CIFAR10	10 类 32×32 彩色物体图像
+CIFAR100	100 类 32×32 彩色物体图像
+Country211	OpenAI 发布的 211 个国家/地区图像分类集
+DTD	可描述纹理数据集（Describable Textures）
+EMNIST	扩展手写字符集（字母+数字，含多种划分）
+EuroSAT	基于 Sentinel-2 卫星图像的 land use 分类集
+FakeData	随机生成的假图像数据集（用于测试）
+FashionMNIST	10 类衣物/鞋包灰度图（MNIST 替代品）
+FER2013	面部表情识别数据集
+FGVCAircraft	飞机细粒度分类数据集
+Flickr8k	图像描述数据集（8k 图像+文本）
+Flickr30k	图像描述数据集（30k 图像+文本）
+Flowers102	102 类花卉分类数据集
+Food101	101 类食物图像分类数据集
+GTSRB	德国交通标志识别基准
+INaturalist	自然物种观测图像数据集
+ImageNet	ImageNet 2012 大规模分类数据集
+Imagenette	ImageNet 的 10 类简化子集
+KMNIST	日本古典文字（平假名）灰度图
+LFWPeople	人脸识别数据集（People 划分）
+LSUN	大规模场景理解数据集（卧室、教堂等）
+MNIST	手写数字 28×28 灰度图（0-9）
+Omniglot	多语言手写字符数据集（小样本学习常用）
+OxfordIIITPet	牛津宠物图像数据集（品种+分割）
+Places365	365 类场景分类数据集
+PCAM	病理学淋巴结转移分类数据集
+QMNIST	NIST 原始手写数字（MNIST 的“母集”）
+RenderedSST2	渲染文本情感分类数据集
+SEMEION	手写数字数据集（UCI 来源）
+SBU	SBU 带描述图像数据集
+StanfordCars	斯坦福汽车细粒度分类数据集
+STL10	10 类 96×96 图像（含无标签集）
+SUN397	397 类场景分类数据集
+SVHN	街景门牌号数字数据集（32×32 彩色）
+USPS	美国邮政手写数字数据集（16×16）
+图像检测 / 分割
+数据集	注释
+CocoDetection	COCO 目标检测数据集（需 COCO API）
+Cityscapes	城市街景语义分割数据集
+Kitti	KITTI 自动驾驶视觉数据集
+OxfordIIITPet	宠物图像（同时支持分类与分割）
+SBDataset	语义边界数据集（PASCAL VOC 扩展）
+VOCSegmentation	PASCAL VOC 语义分割数据集
+VOCDetection	PASCAL VOC 目标检测数据集
+WIDERFace	大规模人脸检测数据集
+光流（Optical Flow）
+数据集	注释
+FlyingChairs	合成光流数据集（椅子模型+随机背景）
+FlyingThings3D	合成 3D 场景光流/立体数据集
+HD1K	高分辨率光流基准数据集
+KittiFlow	KITTI 光流评测数据集
+Sintel	动画电影光流数据集
+立体匹配（Stereo Matching）
+数据集	注释
+CarlaStereo	CARLA 模拟器生成的立体数据
+Kitti2012Stereo	KITTI 2012 立体评测基准
+Kitti2015Stereo	KITTI 2015 立体评测基准
+CREStereo	CREStereo 相关立体数据集
+FallingThingsStereo	FallingThings 合成立体数据集
+SceneFlowStereo	SceneFlow 合成立体数据集
+SintelStereo	Sintel 动画立体数据集
+InStereo2k	InStereo2k 立体数据集
+ETH3DStereo	ETH3D 立体数据集
+Middlebury2014Stereo	Middlebury 2014 立体基准数据集
+图像对（Image Pairs）
+数据集	注释
+LFWPairs	LFW 人脸验证配对数据集
+PhotoTour	图像匹配/描述子学习数据集
+图像描述（Image Captioning）
+数据集	注释
+CocoCaptions	COCO 图像描述数据集（需 COCO API）
+视频分类
+数据集	注释
+HMDB51	51 类人类动作视频数据集
+Kinetics	大规模短视频动作分类数据集
+UCF101	101 类动作视频数据集
+视频预测
+数据集	注释
+MovingMNIST	运动手写数字序列数据集（用于视频预测）
+自定义数据集基类
+类	注释
+ImageFolder	按文件夹组织图像的通用加载器
+DatasetFolder	按文件夹组织任意文件的通用加载器
+如果你只是想继续用之前的 TinyUNet 跑通训练，FashionMNIST 或 KMNIST 是最直接的替换选项（同为
