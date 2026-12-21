@@ -21,14 +21,15 @@ from PIL import Image
 torch.manual_seed(44)
 torch.cuda.manual_seed_all(44)
 
-train_model = True
-test_model = False
+train_model = False
+test_model = True
 resume_train = False
 
 CCP = False
-ckpt_dir = "./"
+ckpt_dir = "D:/Project/AI/Text2Image/"
 os.makedirs(ckpt_dir, exist_ok=True)
-saved_model_name = "epoch_399_tinyimagenet_color_dit_cfg.pth"
+# saved_model_name = "color_dit_cfg.pth"
+saved_model_name = "epoch_399_color_dit_cfg.pth"
 ckpt_path = os.path.join(ckpt_dir, saved_model_name)
 
 # 模型配置（64x64 图片 resize 到 32x32 以加速训练）
@@ -37,24 +38,35 @@ img_ch = 3
 patch_size = 4
 text_dim = 128
 T = 1000
-batch_size = 256
-epochs = 500
-lr = 4e-4
+batch_size = 512
+epochs = 700
+lr = 3e-4
 warmup_ratio = 0.05
-ema_decay = 0.999
+ema_decay = 0.99
 clip_norm = 1.0
 
 # ===== Tiny-ImageNet 有 200 个类别 =====
-num_classes = 200
+num_classes = 10
 uncond_id = num_classes          # 200 = 无条件 token
 cond_drop_prob = 0.1
-guidance_scale = 4.0
+guidance_scale = 1.0
 
 # 类别名称（Tiny-ImageNet 用 WordNet ID，这里用 class_N）
 class_names = [f"class_{i}" for i in range(num_classes)]
 
 # 训练预览：从 200 类中选 10 个展示
 preview_classes = [0, 20, 40, 60, 80, 100, 120, 140, 160, 180]
+
+# ===== 全局配置（改成 10 类类别） =====
+# num_classes = 10
+# uncond_id = num_classes   # 10 作为无条件 token
+# cond_drop_prob = 0.1
+# guidance_scale = 1.0
+
+# 类别名称
+class_names = [f"class_{i}" for i in range(num_classes)]
+preview_classes = list(range(num_classes))  # 预览全部 10 类
+#==============================================
 
 
 def mem_Check():
@@ -301,7 +313,7 @@ class SimpleDiffusion:
 
     @torch.no_grad()
     def ddim_sample_cfg(self, model, text_emb, uncond_emb, shape,
-                        steps=50, eta=0.0, guidance_scale=4.0):
+                        steps=50, eta=0.0, guidance_scale=1.0):
         B = shape[0]
         x = torch.randn(shape, device=self.device)
         seq = torch.linspace(self.T - 1, 0, steps, dtype=torch.long, device=self.device)
@@ -387,13 +399,41 @@ def main():
     torch.set_num_threads(4)
 
     # ===== 加载 Tiny-ImageNet =====
+    # print("加载 Tiny-ImageNet 数据集...")
+    # dataset = load_dataset("zh-plus/tiny-imagenet", split="train[:10000]")
+    # print(f"数据集大小: {len(dataset)}")
+    # print(f"样本格式: {dataset[0].keys()}")
+    # sample_img = dataset[0]['image']
+    # print(f"图片类型: {type(sample_img)}, 尺寸: {sample_img.size if hasattr(sample_img, 'size') else 'N/A'}")
+    # print(f"标签范围: 0 ~ {num_classes - 1}")
+
+    
+    # ===== 加载 Tiny-ImageNet，筛选 10 类，每类最多 1000 张 =====
     print("加载 Tiny-ImageNet 数据集...")
-    dataset = load_dataset("zh-plus/tiny-imagenet", split="train[:10000]")
-    print(f"数据集大小: {len(dataset)}")
-    print(f"样本格式: {dataset[0].keys()}")
-    sample_img = dataset[0]['image']
-    print(f"图片类型: {type(sample_img)}, 尺寸: {sample_img.size if hasattr(sample_img, 'size') else 'N/A'}")
-    print(f"标签范围: 0 ~ {num_classes - 1}")
+    full_ds = load_dataset("zh-plus/tiny-imagenet", split="train")
+
+    # 选取原始标签 0~9
+    selected_raw_labels = set(range(10))
+    per_class_limit = 1000
+    counts = {k: 0 for k in selected_raw_labels}
+    samples = []
+
+    for item in full_ds:
+        lab = item["label"]
+        if lab in selected_raw_labels and counts[lab] < per_class_limit:
+            samples.append(item)
+            counts[lab] += 1
+
+    # 重映射标签：原 0~9 → 新 0~9
+    # 构建新 dataset，并且在 collate 里保证标签范围 0~9
+    from datasets import Dataset
+    dataset = Dataset.from_list(samples)
+    print(f"筛选后数据集大小: {len(dataset)}")
+    print("每类数量：", counts)
+    print(f"新标签范围: 0 ~ {num_classes - 1}")
+#==============================================
+
+
 
     # 使用 collate_fn 处理 HuggingFace dict 格式
     loader = DataLoader(
@@ -470,19 +510,19 @@ def main():
                 gstep += 1
                 total_loss += loss.item() * B
 
-                if gstep % 500 == 0:
+                if gstep % 50 == 0:
                     mem_Check()
                     print("-" * 40 + "\n")
                     print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "
                             f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch}")
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")
-
+                    print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")
+                    print("*" * 40 + "\n")
             avg_loss = total_loss / len(dataset)
-        print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")
-        print("*" * 40 + "\n")
+            
 
             # 每 50 epoch 保存一次并预览（200 类太多，10000 样本较少）
-            if (epoch + 1) % 100 == 0:
+            if (epoch + 1) % 200 == 0:
                 torch.save({
                     "model": model.state_dict(),
                     "text_encoder": text_encoder.state_dict(),
