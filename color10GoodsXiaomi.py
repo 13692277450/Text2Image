@@ -25,6 +25,7 @@ train_model = True
 test_model = False
 resume_train = False
 
+CCP = False
 ckpt_dir = "./"
 os.makedirs(ckpt_dir, exist_ok=True)
 saved_model_name = "epoch_399_tinyimagenet_color_dit_cfg.pth"
@@ -469,16 +470,16 @@ def main():
                 gstep += 1
                 total_loss += loss.item() * B
 
-                if gstep % 1000 == 0:
+                if gstep % 500 == 0:
                     mem_Check()
                     print("-" * 40 + "\n")
                     print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "
-                          f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch}")
+                            f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch}")
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")
 
             avg_loss = total_loss / len(dataset)
-            print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")
-            print("*" * 40 + "\n")
+        print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")
+        print("*" * 40 + "\n")
 
             # 每 50 epoch 保存一次并预览（200 类太多，10000 样本较少）
             if (epoch + 1) % 100 == 0:
