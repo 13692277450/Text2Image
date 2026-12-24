@@ -40,6 +40,10 @@ lr = 3e-4
 warmup_ratio = 0.05
 ema_decay = 0.999
 clip_norm = 1.0
+num_classes = 10
+uncond_id = num_classes
+cond_drop_prob = 0.1
+guidance_scale = 3.0
 
 # CIFAR10 类别名称
 cifar10_class_names = [
@@ -255,9 +259,35 @@ class SimpleDiffusion:
                 x = x + sigma * torch.randn_like(x)
         return x
 
+    @torch.no_grad()
+    def ddim_sample_cfg(self, model, text_emb, uncond_emb, shape,
+                        steps=100, eta=0.0, guidance_scale=1.0):
+        B = shape[0]
+        x = torch.randn(shape, device=self.device)
+        seq = torch.linspace(self.T - 1, 0, steps, dtype=torch.long, device=self.device)
+        for i in range(steps):
+            t = seq[i]
+            t_batch = torch.full((B,), t, device=self.device, dtype=torch.long)
+
+            pred_cond = model(x, t_batch, text_emb)
+            pred_uncond = model(x, t_batch, uncond_emb)
+            pred_noise = pred_uncond + guidance_scale * (pred_cond - pred_uncond)
+
+            alpha_bar = self.alpha_bar[t]
+            alpha_bar_next = self.alpha_bar[seq[i + 1]] if i + 1 < steps else torch.tensor(1.0, device=x.device)
+            sigma = eta * torch.sqrt(torch.clamp(
+                (1 - alpha_bar_next) / (1 - alpha_bar) * (1 - alpha_bar / alpha_bar_next), min=0.0
+            ))
+            pred_x0 = (x - torch.sqrt(1 - alpha_bar) * pred_noise) / torch.sqrt(alpha_bar)
+            dir_xt = torch.sqrt(torch.clamp(1 - alpha_bar_next - sigma ** 2, min=0.0)) * pred_noise
+            x = torch.sqrt(alpha_bar_next) * pred_x0 + dir_xt
+            if sigma > 0:
+                x = x + sigma * torch.randn_like(x)
+        return x
+
 # ---------------------- 类别条件编码器 ----------------------
 class ToyTextEncoder(nn.Module):
-    def __init__(self, num_classes=10, embed_dim=128):
+    def __init__(self, num_classes=11, embed_dim=128):
         super().__init__()
         self.emb = nn.Embedding(num_classes, embed_dim)
 
@@ -266,19 +296,24 @@ class ToyTextEncoder(nn.Module):
 
 # ---------------------- EMA 工具 ----------------------
 class EMA:
-    def __init__(self, model, decay=0.999):
+    def __init__(self, model, text_encoder, decay=0.999):
         self.model = model
+        self.text_encoder = text_encoder
         self.decay = decay
         self.shadow = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        self.shadow_text = {k: v.detach().clone() for k, v in text_encoder.state_dict().items()}
 
     @torch.no_grad()
     def update(self):
         for k, v in self.model.state_dict().items():
             self.shadow[k] = self.decay * self.shadow[k] + (1 - self.decay) * v
+        for k, v in self.text_encoder.state_dict().items():
+            self.shadow_text[k] = self.decay * self.shadow_text[k] + (1 - self.decay) * v
 
     @torch.no_grad()
     def apply(self):
         self.model.load_state_dict(self.shadow)
+        self.text_encoder.load_state_dict(self.shadow_text)
 
 # ---------------------- 学习率调度 ----------------------
 def get_cosine_schedule_with_warmup(optimizer, num_warmup_steps, num_training_steps):
@@ -296,6 +331,7 @@ def main():
 
     # CIFAR10 RGB 归一化，范围 [-1,1]
     transform = transforms.Compose([
+        transforms.RandomHorizontalFlip(p=0.5),
         transforms.ToTensor(),
         transforms.Normalize([0.5, 0.5, 0.5], [0.5, 0.5, 0.5]),
     ])
@@ -304,10 +340,10 @@ def main():
 
     model = TinyDiT(img_size=img_size, patch_size=patch_size, img_ch=img_ch, dim=128,
                     depth=4, num_heads=4, time_dim=128, text_dim=text_dim).to(device)
-    text_encoder = ToyTextEncoder(num_classes=10, embed_dim=text_dim).to(device)
+    text_encoder = ToyTextEncoder(num_classes=num_classes + 1, embed_dim=text_dim).to(device)
     diffusion = SimpleDiffusion(T=T, device=device)
 
-    ema = EMA(model, decay=ema_decay)
+    ema = EMA(model, text_encoder, decay=ema_decay)
     params = list(model.parameters()) + list(text_encoder.parameters())
     optimizer = torch.optim.Adam(params, lr=lr)
 
@@ -333,12 +369,18 @@ def main():
             start_epoch = ckpt["epoch"] + 1
             gstep = ckpt["gstep"]
             ema.shadow = ckpt["ema"]
+            if "ema_text" in ckpt:
+                ema.shadow_text = ckpt["ema_text"]
 
         for epoch in range(start_epoch, epochs):
             total_loss = 0.0
             for x, labels in loader:
                 x = x.to(device)
                 labels = labels.to(device)
+
+                labels = labels.clone()
+                drop_mask = torch.rand(x.size(0), device=device) < cond_drop_prob
+                labels[drop_mask] = uncond_id
 
                 t = torch.randint(0, T, (x.size(0),), device=device, dtype=torch.long)
                 xt, noise = diffusion.add_noise(x, t)
@@ -372,21 +414,30 @@ def main():
                     "optimizer": optimizer.state_dict(),
                     "scheduler": scheduler.state_dict(),
                     "ema": ema.shadow,
+                    "ema_text": ema.shadow_text,
                     "epoch": epoch,
                     "gstep": gstep,
                 }, os.path.join(ckpt_dir, f"epoch_{epoch}_{saved_model_name}"))
                 print(f"Saved checkpoint at epoch {epoch}")
 
                 # 预览：彩色 2×5
+                live_model_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+                live_text_state = {k: v.detach().clone() for k, v in text_encoder.state_dict().items()}
                 ema.apply()
                 model.eval()
                 text_encoder.eval()
                 with torch.no_grad():
+                    uncond_emb = text_encoder(torch.tensor([uncond_id], device=device))
                     fig, axs = plt.subplots(2, 5, figsize=(10, 4))
                     for cls in range(10):
+                        torch.manual_seed(1000 + cls)
                         tid = torch.tensor([cls], device=device, dtype=torch.long)
                         emb = text_encoder(tid)
-                        img = diffusion.ddim_sample(model, emb, shape=(1, 3, 32, 32), steps=50)
+                        img = diffusion.ddim_sample_cfg(
+                            model, emb, uncond_emb,
+                            shape=(1, 3, 32, 32), steps=100,
+                            guidance_scale=guidance_scale
+                        )
                         img = (img.clamp(-1, 1) + 1) / 2
                         # 转 HWC，RGB
                         img_np = img[0].permute(1, 2, 0).cpu().numpy()
@@ -397,6 +448,8 @@ def main():
                     plt.savefig(os.path.join(ckpt_dir, f"color_epoch_{epoch}.png"), dpi=150, bbox_inches="tight")
                     print(f"Color preview saved to {os.path.join(ckpt_dir, f'color_epoch_{epoch}.png')}")
                     plt.close()
+                model.load_state_dict(live_model_state)
+                text_encoder.load_state_dict(live_text_state)
                 model.train()
                 text_encoder.train()
 
@@ -406,6 +459,7 @@ def main():
             "optimizer": optimizer.state_dict(),
             "scheduler": scheduler.state_dict(),
             "ema": ema.shadow,
+            "ema_text": ema.shadow_text,
             "epoch": epochs - 1,
             "gstep": gstep,
         }, ckpt_path)
@@ -420,15 +474,48 @@ def main():
 
         ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
         model.load_state_dict(ckpt["model"], strict=True)
-        text_encoder.load_state_dict(ckpt["text_encoder"], strict=True)
+
+        te_state = ckpt["text_encoder"]
+        old_rows = te_state["emb.weight"].shape[0]
+        new_rows = text_encoder.emb.num_embeddings
+        use_cfg = old_rows >= new_rows
+        if old_rows != new_rows:
+            w = te_state["emb.weight"]
+            expanded = torch.zeros(new_rows, w.shape[1], dtype=w.dtype)
+            expanded[:old_rows] = w
+            expanded[old_rows:] = w.mean(dim=0, keepdim=True)
+            te_state = dict(te_state)
+            te_state["emb.weight"] = expanded
+        text_encoder.load_state_dict(te_state, strict=True)
+
         ema.shadow = ckpt["ema"]
+        if "ema_text" in ckpt:
+            ema_text_state = ckpt["ema_text"]
+            old_text_rows = ema_text_state["emb.weight"].shape[0]
+            if old_text_rows != new_rows:
+                w = ema_text_state["emb.weight"]
+                expanded = torch.zeros(new_rows, w.shape[1], dtype=w.dtype)
+                expanded[:old_text_rows] = w
+                expanded[old_text_rows:] = w.mean(dim=0, keepdim=True)
+                ema_text_state = dict(ema_text_state)
+                ema_text_state["emb.weight"] = expanded
+            ema.shadow_text = ema_text_state
         ema.apply()
 
         model.eval()
         text_encoder.eval()
         with torch.no_grad():
             txt_emb = text_encoder(token_ids)
-            img = diffusion.ddim_sample(model, txt_emb, shape=(1, 3, 32, 32), steps=50)
+            uncond_emb = text_encoder(torch.tensor([uncond_id], device=device))
+            torch.manual_seed(1234)
+            if use_cfg:
+                img = diffusion.ddim_sample_cfg(
+                    model, txt_emb, uncond_emb,
+                    shape=(1, 3, 32, 32), steps=100,
+                    guidance_scale=guidance_scale
+                )
+            else:
+                img = diffusion.ddim_sample(model, txt_emb, shape=(1, 3, 32, 32), steps=100)
             img = img.clamp(-1, 1)
             img = (img + 1) / 2
             img_np = img[0].permute(1, 2, 0).cpu().numpy()

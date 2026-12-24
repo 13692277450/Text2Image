@@ -1,5 +1,7 @@
 
 import os                                                    # 导入操作系统模块，用于设置环境变量和路径操作
+os.environ["KMP_DUPLICATE_LIB_OK"] = "True"                  # 允许重复加载 OpenMP，避免 macOS/Linux 上崩溃
+
 import torch                                                 # 导入 PyTorch 主库，提供张量和自动求导
 import torch.nn as nn                                        # 导入神经网络模块，包含各类层
 import torch.nn.functional as F                              # 导入函数式接口，如 mse_loss、pixel_shuffle
@@ -11,7 +13,6 @@ from torch.optim.lr_scheduler import LambdaLR                # 导入 LambdaLR�
 from datetime import datetime                                # 导入时间模块，记录训练耗时
 
 # ===================== 全局配置（放到最前面） =====================
-os.environ["KMP_DUPLICATE_LIB_OK"] = "True"                  # 允许重复加载 OpenMP，避免 macOS/Linux 上崩溃
 torch.manual_seed(44)                                        # 固定 CPU 随机种子，保证可复现
 torch.cuda.manual_seed_all(44)                               # 固定所有 GPU 的随机种子
 
@@ -21,7 +22,7 @@ resume_train = False                                         # 是否从 checkpo
 
 ckpt_dir = "./"                                              # checkpoint 和预览图保存目录
 os.makedirs(ckpt_dir, exist_ok=True)                         # 如果目录不存在则创建
-saved_model_name = "epoch_199_txt2ImageMNIST.pth"            # 默认模型文件名
+saved_model_name = "epoch_199_txt2ImageMNISTKeep.pth"            # 默认模型文件名
 ckpt_path = os.path.join(ckpt_dir, saved_model_name)         # 拼接完整 checkpoint 路径
 
 img_size = 28                                                # 图像尺寸，MNIST 是 28×28

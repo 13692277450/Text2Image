@@ -9,64 +9,56 @@ import matplotlib.pyplot as plt
 import math
 import numpy as np
 from torch.utils.data import DataLoader
-from torchvision import transforms
+from torchvision import datasets, transforms
 from torch.optim.lr_scheduler import LambdaLR
 from datetime import datetime, timezone
 import psutil
-from datasets import load_dataset
-from PIL import Image
+from tqdm.auto import tqdm
 
 
-# ===================== 全局配置（Tiny-ImageNet） =====================
+# ===================== 全局配置（CIFAR-10） =====================
 torch.manual_seed(44)
 torch.cuda.manual_seed_all(44)
 
-train_model = False
-test_model = True
+train_model = True
+test_model = False
 resume_train = False
 
 CCP = False
-ckpt_dir = "D:/Project/AI/Text2Image/"
+ckpt_dir = "./"
 os.makedirs(ckpt_dir, exist_ok=True)
-# saved_model_name = "color_dit_cfg.pth"
-saved_model_name = "epoch_399_color_dit_cfg.pth"
+saved_model_name = "cifar10_color_dit_cfg.pth"
 ckpt_path = os.path.join(ckpt_dir, saved_model_name)
 
-# 模型配置（64x64 图片 resize 到 32x32 以加速训练）
-img_size = 64
+# 32x32 彩色图像配置（与现有 checkpoint 架构兼容）
+img_size = 32
 img_ch = 3
 patch_size = 4
 text_dim = 128
 T = 1000
-batch_size = 512
-epochs = 700
-lr = 3e-4
+batch_size = 128
+epochs = 100
+lr = 1e-4
 warmup_ratio = 0.05
 ema_decay = 0.99
 clip_norm = 1.0
 
-# ===== Tiny-ImageNet 有 200 个类别 =====
+TinyDiTDim = 256
+TinyDiTTextDim = 128
+TinyDiTTimeDim = 256
+TinyDiTDepth = 8
+TinyDiTNumHeads = 8
+# ===== CIFAR-10 有 10 个类别 =====
 num_classes = 10
-uncond_id = num_classes          # 200 = 无条件 token
-cond_drop_prob = 0.1
-guidance_scale = 1.0
+uncond_id = num_classes          # 10 = 无条件 token
+cond_drop_prob = 0.3
+guidance_scale = 2.0
 
-# 类别名称（Tiny-ImageNet 用 WordNet ID，这里用 class_N）
-class_names = [f"class_{i}" for i in range(num_classes)]
-
-# 训练预览：从 200 类中选 10 个展示
-preview_classes = [0, 20, 40, 60, 80, 100, 120, 140, 160, 180]
-
-# ===== 全局配置（改成 10 类类别） =====
-# num_classes = 10
-# uncond_id = num_classes   # 10 作为无条件 token
-# cond_drop_prob = 0.1
-# guidance_scale = 1.0
-
-# 类别名称
-class_names = [f"class_{i}" for i in range(num_classes)]
-preview_classes = list(range(num_classes))  # 预览全部 10 类
-#==============================================
+class_names = [
+    "airplane", "automobile", "bird", "cat", "deer",
+    "dog", "frog", "horse", "ship", "truck",
+]
+preview_classes = list(range(num_classes))
 
 
 def mem_Check():
@@ -94,28 +86,12 @@ def dtcn(dt):
     return dt.astimezone(CN_TZ)
 
 
-# ---------------------- 图像预处理 transform ----------------------
+# ---------------------- CIFAR-10 图像预处理 ----------------------
 transform = transforms.Compose([
-    transforms.Resize((img_size, img_size)),  # 64x64 → 32x32
+    transforms.RandomHorizontalFlip(p=0.5),
     transforms.ToTensor(),
     transforms.Normalize([0.5, 0.5, 0.5], [0.5, 0.5, 0.5]),
 ])
-
-
-def collate_fn(batch):
-    """将 HuggingFace Dataset 的 dict 格式转成 (images, labels) 张量"""
-    imgs = []
-    labels = []
-    for item in batch:
-        img = item['image']
-        # 确保是 PIL RGB 图像
-        if not isinstance(img, Image.Image):
-            img = Image.open(img)
-        img = img.convert('RGB')
-        img = transform(img)
-        imgs.append(img)
-        labels.append(item['label'])
-    return torch.stack(imgs), torch.tensor(labels, dtype=torch.long)
 
 
 # ---------------------- 层归一化 ----------------------
@@ -205,7 +181,7 @@ class DiTBlock(nn.Module):
         shift1 = t_shift1 + c_shift1
         scale1 = t_scale1 + c_scale1
         gate1 = t_gate1 + c_gate1
-
+        
         h = self.norm1(x)
         h = h * (1 + scale1[:, None, :]) + shift1[:, None, :]
         attn_out, _ = self.attn(h, h, h)
@@ -224,8 +200,9 @@ class DiTBlock(nn.Module):
 
 # ---------------------- TinyDiT 主干 ----------------------
 class TinyDiT(nn.Module):
-    def __init__(self, img_size=32, patch_size=4, img_ch=3, dim=128,
-                 depth=4, num_heads=4, time_dim=128, text_dim=128):
+    def __init__(self, img_size=32, patch_size=4, img_ch=3, dim=TinyDiTDim,
+                 depth=TinyDiTDepth, num_heads=TinyDiTNumHeads,
+                 time_dim=TinyDiTTimeDim, text_dim=TinyDiTTextDim):
         super().__init__()
         assert img_size % patch_size == 0
         self.img_size = img_size
@@ -291,7 +268,7 @@ class SimpleDiffusion:
         return xt, noise
 
     @torch.no_grad()
-    def ddim_sample(self, model, text_emb, shape, steps=50, eta=0.0):
+    def ddim_sample(self, model, text_emb, shape, steps=100, eta=0.0):
         B = shape[0]
         x = torch.randn(shape, device=self.device)
         seq = torch.linspace(self.T - 1, 0, steps, dtype=torch.long, device=self.device)
@@ -313,7 +290,7 @@ class SimpleDiffusion:
 
     @torch.no_grad()
     def ddim_sample_cfg(self, model, text_emb, uncond_emb, shape,
-                        steps=50, eta=0.0, guidance_scale=1.0):
+                        steps=100, eta=0.0, guidance_scale=1.0):
         B = shape[0]
         x = torch.randn(shape, device=self.device)
         seq = torch.linspace(self.T - 1, 0, steps, dtype=torch.long, device=self.device)
@@ -398,55 +375,34 @@ def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     torch.set_num_threads(4)
 
-    # ===== 加载 Tiny-ImageNet =====
-    # print("加载 Tiny-ImageNet 数据集...")
-    # dataset = load_dataset("zh-plus/tiny-imagenet", split="train[:10000]")
-    # print(f"数据集大小: {len(dataset)}")
-    # print(f"样本格式: {dataset[0].keys()}")
-    # sample_img = dataset[0]['image']
-    # print(f"图片类型: {type(sample_img)}, 尺寸: {sample_img.size if hasattr(sample_img, 'size') else 'N/A'}")
-    # print(f"标签范围: 0 ~ {num_classes - 1}")
+    # CIFAR-10 train=True 包含全部 50,000 张训练图像
+    print("加载 CIFAR-10 训练集...")
+    dataset = datasets.CIFAR10(
+        root="./data",
+        train=True,
+        download=False,
+        transform=transform,
+    )
+    print(f"训练图片数: {len(dataset)}")
 
-    
-    # ===== 加载 Tiny-ImageNet，筛选 10 类，每类最多 1000 张 =====
-    print("加载 Tiny-ImageNet 数据集...")
-    full_ds = load_dataset("zh-plus/tiny-imagenet", split="train")
-
-    # 选取原始标签 0~9
-    selected_raw_labels = set(range(10))
-    per_class_limit = 1000
-    counts = {k: 0 for k in selected_raw_labels}
-    samples = []
-
-    for item in full_ds:
-        lab = item["label"]
-        if lab in selected_raw_labels and counts[lab] < per_class_limit:
-            samples.append(item)
-            counts[lab] += 1
-
-    # 重映射标签：原 0~9 → 新 0~9
-    # 构建新 dataset，并且在 collate 里保证标签范围 0~9
-    from datasets import Dataset
-    dataset = Dataset.from_list(samples)
-    print(f"筛选后数据集大小: {len(dataset)}")
-    print("每类数量：", counts)
-    print(f"新标签范围: 0 ~ {num_classes - 1}")
-#==============================================
-
-
-
-    # 使用 collate_fn 处理 HuggingFace dict 格式
     loader = DataLoader(
-        dataset, # type: ignore
+        dataset,
         batch_size=batch_size,
         shuffle=True,
         num_workers=0,
-        collate_fn=collate_fn,  # 关键：把 dict 转成 (images, labels)
     )
 
     # ===== 模型 =====
-    model = TinyDiT(img_size=img_size, patch_size=patch_size, img_ch=img_ch, dim=128,
-                    depth=4, num_heads=4, time_dim=128, text_dim=text_dim).to(device)
+    model = TinyDiT(
+        img_size=img_size,
+        patch_size=patch_size,
+        img_ch=img_ch,
+        dim=TinyDiTDim,
+        depth=TinyDiTDepth,
+        num_heads=TinyDiTNumHeads,
+        time_dim=TinyDiTTimeDim,
+        text_dim=TinyDiTTextDim,
+    ).to(device)
     text_encoder = ToyTextEncoder(num_classes=num_classes + 1, embed_dim=text_dim).to(device)  # 201
     diffusion = SimpleDiffusion(T=T, device=device)
 
@@ -458,10 +414,10 @@ def main():
     total_steps = epochs * steps_per_epoch
     warmup_steps = int(warmup_ratio * total_steps)
     scheduler = get_cosine_schedule_with_warmup(optimizer, warmup_steps, total_steps)
-
+    epoch = 0
     gstep = 0
     start_time = datetime.now()
-
+    progress_bar = tqdm(total=epochs, desc=f"Training epoch / epochs")
     # ==================== 训练 ====================
     if train_model:
         print("训练模型 Starting...")
@@ -518,11 +474,13 @@ def main():
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")
                     print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")
                     print("*" * 40 + "\n")
+                    progress_bar.update(steps_per_epoch)
+
             avg_loss = total_loss / len(dataset)
             
 
             # 每 50 epoch 保存一次并预览（200 类太多，10000 样本较少）
-            if (epoch + 1) % 200 == 0:
+            if (epoch + 1) % 50 == 0:
                 torch.save({
                     "model": model.state_dict(),
                     "text_encoder": text_encoder.state_dict(),
@@ -535,6 +493,8 @@ def main():
                 }, os.path.join(ckpt_dir, f"epoch_{epoch}_{saved_model_name}"))
                 print(f"Saved checkpoint at epoch {epoch}\n")
 
+                live_model_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+                live_text_state = {k: v.detach().clone() for k, v in text_encoder.state_dict().items()}
                 ema.apply()
                 model.eval()
                 text_encoder.eval()
@@ -547,7 +507,7 @@ def main():
                         emb = text_encoder(tid)
                         img = diffusion.ddim_sample_cfg(
                             model, emb, uncond_emb,
-                            shape=(1, 3, img_size, img_size), steps=50,
+                            shape=(1, 3, img_size, img_size), steps=100,
                             guidance_scale=guidance_scale
                         )
                         img = (img.clamp(-1, 1) + 1) / 2
@@ -560,6 +520,8 @@ def main():
                     plt.savefig(os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"), dpi=150, bbox_inches="tight")
                     print(f"Preview saved to preview_epoch_{epoch}.png")
                     plt.close()
+                model.load_state_dict(live_model_state)
+                text_encoder.load_state_dict(live_text_state)
                 model.train()
                 text_encoder.train()
 
@@ -624,8 +586,13 @@ def main():
         print("\n[步骤3] 诊断 embedding 与模型输出...")
         with torch.no_grad():
             # 取两个不同类别对比
-            cls_a, cls_b = 0, 100  # class_0 vs class_100
+            cls_a, cls_b = 0, 5  # class_0 vs class_100
             e_a = text_encoder(torch.tensor([cls_a], device=device))
+            
+            print("cls_b =", cls_b, type(cls_b))
+            print("emb num_embeddings =", text_encoder.emb.num_embeddings)
+            print("emb weight shape =", text_encoder.emb.weight.shape)
+            
             e_b = text_encoder(torch.tensor([cls_b], device=device))
             emb_diff = (e_a - e_b).abs().mean().item()
             print(f"  embedding diff (class_{cls_a} vs class_{cls_b}): {emb_diff:.6f}")
@@ -664,11 +631,11 @@ def main():
                 if use_cfg:
                     img = diffusion.ddim_sample_cfg(
                         model, txt_emb_0, uncond_emb,
-                        shape=(1, 3, img_size, img_size), steps=50,
+                        shape=(1, 3, img_size, img_size), steps=100,
                         guidance_scale=guidance_scale
                     )
                 else:
-                    img = diffusion.ddim_sample(model, txt_emb_0, shape=(1, 3, img_size, img_size), steps=50)
+                    img = diffusion.ddim_sample(model, txt_emb_0, shape=(1, 3, img_size, img_size), steps=100)
                 imgs_seed_test.append(img[0].permute(1, 2, 0).cpu().numpy())
             diff_val = np.nanmean(np.abs(imgs_seed_test[0] - imgs_seed_test[1]))
             print(f"  不同 seed 输出差异: {diff_val:.6f}")
@@ -678,7 +645,7 @@ def main():
 
         # 5a. 同噪声 + 不同条件
         print("  --- 5a: 同噪声(1234) + 不同条件 ---")
-        test_classes = [0, 50, 100, 150]  # 选 4 个类别
+        test_classes = [0, 2, 5, 9]  # 选 4 个类别
         fig1, axs1 = plt.subplots(1, len(test_classes), figsize=(3 * len(test_classes), 3))
         same_noise_imgs = []
         for idx, cls in enumerate(test_classes):
@@ -689,11 +656,11 @@ def main():
                 if use_cfg:
                     img = diffusion.ddim_sample_cfg(
                         model, txt_emb, uncond_emb,
-                        shape=(1, 3, img_size, img_size), steps=50,
+                        shape=(1, 3, img_size, img_size), steps=100,
                         guidance_scale=guidance_scale
                     )
                 else:
-                    img = diffusion.ddim_sample(model, txt_emb, shape=(1, 3, img_size, img_size), steps=50)
+                    img = diffusion.ddim_sample(model, txt_emb, shape=(1, 3, img_size, img_size), steps=100)
                 img = (img.clamp(-1, 1) + 1) / 2
                 img_np = img[0].permute(1, 2, 0).cpu().numpy()
                 same_noise_imgs.append(img_np)
@@ -727,11 +694,11 @@ def main():
                 if use_cfg:
                     img = diffusion.ddim_sample_cfg(
                         model, txt_emb, uncond_emb,
-                        shape=(1, 3, img_size, img_size), steps=50,
+                        shape=(1, 3, img_size, img_size), steps=100,
                         guidance_scale=guidance_scale
                     )
                 else:
-                    img = diffusion.ddim_sample(model, txt_emb, shape=(1, 3, img_size, img_size), steps=50)
+                    img = diffusion.ddim_sample(model, txt_emb, shape=(1, 3, img_size, img_size), steps=100)
                 img = (img.clamp(-1, 1) + 1) / 2
                 img_np = img[0].permute(1, 2, 0).cpu().numpy()
                 diff_noise_imgs.append(img_np)

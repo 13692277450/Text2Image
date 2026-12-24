@@ -181,3 +181,8 @@ cython_debug/
 .cursorindexingignore
 *.pth
 /data
+*.###
+*.pdf
+/.vscode
+/src
+*.lock
