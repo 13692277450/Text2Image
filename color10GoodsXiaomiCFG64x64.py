@@ -38,10 +38,10 @@ img_ch = 3  # RGB 图像的通道数。
 patch_size = 4  # DiT 将图像按 4×4 像素划分为 patch。
 text_dim = 128  # 类别 embedding 的维度，也是条件编码输入维度。
 T = 1000  # 前向扩散过程的总时间步数。
-batch_size = 64  # 每次优化更新使用的图像数量。
+batch_size = 128  # 每次优化更新使用的图像数量。
 epochs = 300  # 遍历完整50,000张训练图像的轮数。
 lr = 1e-4  # Adam 优化器的初始学习率。
-warmup_ratio = 0.05  # 总优化步数中用于线性升温的比例。
+warmup_ratio = 0.01  # 总优化步数中用于线性升温的比例。
 ema_decay = 0.99  # EMA 每次保留旧影子权重的比例，越大平滑越强、响应越慢。
 clip_norm = 1.0  # 将梯度总范数限制在1.0，降低梯度过大的风险。
 transform_resize = 64  # 预训练时将图像缩放为 64x64。
@@ -54,7 +54,7 @@ TinyDiTNumHeads = 8  # 每个自注意力层的头数；256可被8整除。
 # ===== CIF-ImageNet 有 200 个类别 =====
 num_classes = 200  # CIF-ImageNet 的类别总数。
 uncond_id = num_classes          # 类别 ID 200 专门表示无条件训练样本。
-cond_drop_prob = 0.3  # 训练时以30%概率将类别条件替换为无条件 ID。
+cond_drop_prob = 0.15  # 训练时以15%概率将类别条件替换为无条件 ID。
 guidance_scale = 2.0  # CFG 采样时放大条件预测相对无条件预测的强度。
 
 class_names = [f"class_{i}" for i in range(num_classes)]
@@ -384,12 +384,17 @@ def collate_fn(batch):
     return images, labels
 # ====================== 主函数 ======================
 def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型诊断采样。
-    device = "cuda" if torch.cuda.is_available() else "cpu"  # 优先使用CUDA；没有可用GPU时退回CPU。
+    if torch.cuda.is_available():
+        device = "cuda"
+    elif torch.backends.mps.is_available():
+        device = "mps"
+    else:
+        device = "cpu"
     torch.set_num_threads(4)  # 限制PyTorch CPU线程数，避免线程过度竞争。
-
+    print(f"使用设备Device: {device}")
     # ===== 加载 Tiny-ImageNet，筛选 10 类，每类最多 1000 张 =====
     print("加载 Tiny-ImageNet 数据集...")
-    full_ds = load_dataset("zh-plus/tiny-imagenet", split="train")
+    full_ds = load_dataset("zh-plus/tiny-imagenet", split="train", cache_dir="./cache")
 
     # 选取原始标签 0~9
     selected_raw_labels = set(range(200))
@@ -408,8 +413,10 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
         dataset,  # DataLoader读取的底层CIFAR-10数据集。
         batch_size=batch_size,  # 每个训练批次的样本数。
         shuffle=True,  # 每轮开始前打乱样本顺序。
-        num_workers=0,  # 在主进程加载数据，规避多进程文件句柄问题。
+        num_workers=4,  # 在主进程加载数据，规避多进程文件句柄问题。
         collate_fn=collate_fn,
+        multiprocessing_context="spawn",  # macOS 默认 spawn，显式写出避免 fork 问题
+
     )
 
     # ===== 模型 =====
@@ -463,7 +470,8 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
         for epoch in range(start_epoch, epochs):  # 从起始轮次循环到配置的总轮数。
             total_loss = 0.0  # 清零本轮按样本累计的损失。
-         
+            mem_Check()  # 打印系统及训练进程内存占用。
+
             for batch_idx, (x, labels) in enumerate(loader):  # 逐批读取图像张量及其类别标签。
                 x = x.to(device)  # 将图像数据移动到GPU或CPU。
                 labels = labels.to(device)  # 将类别标签移动到相同设备。
@@ -491,23 +499,22 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 total_loss += loss.item() * B  # 按样本数累计批次损失，便于计算样本加权平均值。
                 window_loss += loss.item() * B
                 window_samples += B
-                if (batch_idx + 1 ) % 100 == 0:
+                if (batch_idx + 1 ) % 1000 == 0:
                     print(f"100 Batch {batch_idx + 1}/{len(loader)}: avg_loss = {window_loss / window_samples:.6f}")
                     window_loss = 0.0
                     window_samples = 0
 
                 if gstep % 50 == 0:  # 每50次参数更新输出一次训练状态。
-                    mem_Check()  # 打印系统及训练进程内存占用。
                     print("-" * 40 + "\n")  # 输出日志分隔线。
                     print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "  # 输出当前累计步数和本批次损失。
-                        f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch}")  # 接上输出当前学习率和epoch编号。
+                        f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch+1} / {epochs}")  # 接上输出当前学习率和epoch编号。
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")  # 输出当前时间和从训练开始累计的耗时。
                     print("*" * 40 + "\n")  # 输出另一条分隔线以区分日志块。
 
             avg_loss = total_loss / len(dataset)  # 将本轮样本加权损失除以训练集大小得到平均loss。
-            print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")  # 输出当前epoch的平均噪声预测损失。
+            print(f"Epoch {epoch+1} / {epochs}, avg_loss = {avg_loss:.6f}")  # 输出当前epoch的平均噪声预测损失。
             progress_bar.update(1)  # 将进度条推进一个完整epoch。
-            
+
 
             # 每 50 epoch 保存一次并预览（200 类太多，10000 样本较少）
             if (epoch + 1) % 50 == 0:  # 每50轮保存checkpoint并生成固定噪声种子的类别预览。

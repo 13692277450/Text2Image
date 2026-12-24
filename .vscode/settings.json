@@ -5,6 +5,18 @@
         "/^python -m py_compile \\.\\\\handWrittingNumberColor\\.py$/": {
             "approve": true,
             "matchCommandLine": true
+        },
+        "/^python -m py_compile \\.\\\\color10GoodsXiaomiCFG64x64DDP\\.py$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^python -c \"from torch\\.utils\\.data import DistributedSampler; import torch\\.distributed as dist; from torch\\.nn\\.parallel import DistributedDataParallel; print\\('distributed imports ok'\\)\"$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^python -c \"import torch; from torch\\.nn\\.parallel import DistributedDataParallel; from torch\\.utils\\.data import DistributedSampler; print\\('torch', torch\\.__version__, 'cuda', torch\\.cuda\\.is_available\\(\\), 'gpus', torch\\.cuda\\.device_count\\(\\)\\)\"$/": {
+            "approve": true,
+            "matchCommandLine": true
         }
     }
 }
