@@ -1,6 +1,9 @@
+from glob import glob
 import os  # 用于环境变量配置、目录创建和路径拼接。
 os.environ["KMP_DUPLICATE_LIB_OK"] = "True"  # 允许同一进程加载多个 Intel OpenMP runtime；这是兼容性绕行设置。
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.net"
+# os.environ["HF_HUB_OFFLINE"] = "1"
+# os.environ["HF_DATASETS_OFFLINE"] = "1"
 from datasets import load_dataset, Dataset
 
 from zoneinfo import ZoneInfo  # 提供带时区的时间转换。
@@ -24,7 +27,7 @@ torch.cuda.manual_seed_all(44)  # 固定所有 CUDA 设备的随机数种子。
 
 train_model = True  # True 时执行训练循环。
 test_model = False  # True 时加载 checkpoint 并运行后面的诊断与采样。
-resume_train = False  # False 表示从随机初始化开始，不读取已有训练状态。
+resume_train = True  # False 表示从随机初始化开始，不读取已有训练状态。
 
 CCP = False  # 当前脚本未使用的配置开关，保留原值和原代码结构。
 ckpt_dir = "./"  # checkpoint 和预览图的输出目录为当前工作目录。
@@ -403,19 +406,20 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
     samples = []
 
     for item in full_ds:
-        lab = item["label"]
+        lab = item["label"] # pyright: ignore[reportArgumentType, reportCallIssue]
         if lab in selected_raw_labels and counts[lab] < per_class_limit:
             samples.append(item)
             counts[lab] += 1
     dataset = Dataset.from_list(samples)
             
     loader = DataLoader(  # 将样本集包装成可迭代的小批次。
-        dataset,  # DataLoader读取的底层CIFAR-10数据集。
+        dataset,  # DataLoader读取的底层Tiny-ImageNet数据集。 # pyright: ignore[reportArgumentType]
         batch_size=batch_size,  # 每个训练批次的样本数。
         shuffle=True,  # 每轮开始前打乱样本顺序。
         num_workers=4,  # 在主进程加载数据，规避多进程文件句柄问题。
         collate_fn=collate_fn,
         multiprocessing_context="spawn",  # macOS 默认 spawn，显式写出避免 fork 问题
+        persistent_workers=True,   # 保持数据加载器在训练过程中持续运行，避免数据加载阻塞训练。后续 epoch 复用，减少进程创建/fd 申请/释放的开销
 
     )
 
@@ -457,7 +461,15 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
         if resume_train:  # 续训开关开启时，从checkpoint恢复模型和优化状态。
             print("恢复训练模型 Starting...")  # 输出正在恢复训练的提示。
-            ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)  # 将checkpoint读取到当前设备。
+            checkpoint_files = glob(os.path.join("", f"epoch_*_{saved_model_name}"))  # 搜索所有轮次保存的checkpoint。
+            if checkpoint_files:  # 有轮次checkpoint时选择epoch编号最大的文件。
+                resume_path = max(checkpoint_files, key=lambda path: int(os.path.basename(path).split("_")[1]))
+            else:  # 没有轮次checkpoint时尝试读取训练完成后的最终文件。
+                resume_path = ckpt_path
+            if not os.path.exists(resume_path):  # 两种checkpoint都没有时明确报错，避免静默从头训练。
+                raise FileNotFoundError(f"No checkpoint found to resume from in {ckpt_dir}")
+            ckpt = torch.load(resume_path, map_location=device, weights_only=False)  # 将checkpoint读取到当前GPU。
+            # ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)  # 将checkpoint读取到当前设备。
             model.load_state_dict(ckpt["model"], strict=True)  # 严格恢复DiT所有参数，结构不匹配时抛出异常。
             text_encoder.load_state_dict(ckpt["text_encoder"], strict=True)  # 严格恢复类别embedding参数。
             optimizer.load_state_dict(ckpt["optimizer"])  # 恢复Adam的一阶、二阶动量等状态。
@@ -500,11 +512,11 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 window_loss += loss.item() * B
                 window_samples += B
                 if (batch_idx + 1 ) % 1000 == 0:
-                    print(f"100 Batch {batch_idx + 1}/{len(loader)}: avg_loss = {window_loss / window_samples:.6f}")
+                    print(f"1000 Batch {batch_idx + 1}/{len(loader)}: avg_loss = {window_loss / window_samples:.6f}")
                     window_loss = 0.0
                     window_samples = 0
 
-                if gstep % 50 == 0:  # 每50次参数更新输出一次训练状态。
+                if gstep % 500 == 0:  # 每500次参数更新输出一次训练状态。
                     print("-" * 40 + "\n")  # 输出日志分隔线。
                     print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "  # 输出当前累计步数和本批次损失。
                         f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch+1} / {epochs}")  # 接上输出当前学习率和epoch编号。
@@ -554,8 +566,8 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                         axs[row][col].set_title(class_names[cls], fontsize=8)  # 用类别名称标注子图标题。
                         axs[row][col].axis("off")  # 隐藏坐标轴以突出图像内容。
                     plt.tight_layout()  # 自动调整子图间距，避免标题和图片重叠。
-                    plt.savefig(os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"), dpi=150, bbox_inches="tight")  # 保存当前epoch的类别预览图。
-                    print(f"Preview saved to preview_epoch_{epoch}.png")  # 输出预览图路径提示。
+                    plt.savefig(os.path.join(ckpt_dir, f"preview_epoch64x64_{epoch}.png"), dpi=150, bbox_inches="tight")  # 保存当前epoch的类别预览图。
+                    print(f"Preview saved to preview_epoch64x64_{epoch}.png")  # 输出预览图路径提示。
                     plt.close()  # 释放当前Matplotlib画布资源。
                 model.load_state_dict(live_model_state)  # 恢复预览前暂存的训练模型权重。
                 text_encoder.load_state_dict(live_text_state)  # 恢复预览前暂存的类别embedding权重。

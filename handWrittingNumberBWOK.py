@@ -201,7 +201,7 @@ class SimpleDiffusion:                                       # 扩散调度类
         seq = torch.linspace(self.T - 1, 0, steps, dtype=torch.long, device=self.device)  # 采样时间步序列
         for i in range(steps):                               # 逐步去噪
             t = seq[i]                                       # 当前时间步
-            t_batch = torch.full((B,), t, device=self.device, dtype=torch.long)  # batch 化时间步
+            t_batch = torch.full((B,), t, device=self.device, dtype=torch.long)  # pyright: ignore[reportCallIssue, reportArgumentType] # batch 化时间步
             pred_noise = model(x, t_batch, text_emb)         # 模型预测噪声
             alpha_bar = self.alpha_bar[t]                    # 当前 alpha_bar
             alpha_bar_next = self.alpha_bar[seq[i + 1]] if i + 1 < steps else torch.tensor(1.0, device=x.device)  # 下一步 alpha_bar

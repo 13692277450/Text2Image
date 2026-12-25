@@ -267,7 +267,7 @@ class SimpleDiffusion:
         seq = torch.linspace(self.T - 1, 0, steps, dtype=torch.long, device=self.device)
         for i in range(steps):
             t = seq[i]
-            t_batch = torch.full((B,), t, device=self.device, dtype=torch.long)
+            t_batch = torch.full((B,), t, device=self.device, dtype=torch.long) # pyright: ignore[reportCallIssue, reportArgumentType]
 
             pred_cond = model(x, t_batch, text_emb)
             pred_uncond = model(x, t_batch, uncond_emb)

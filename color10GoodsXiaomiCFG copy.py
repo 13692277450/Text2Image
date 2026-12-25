@@ -472,7 +472,7 @@ def main():
                     print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "
                             f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch}")
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")
-                    print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")
+                    print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}") # pyright: ignore[reportPossiblyUnboundVariable]
                     print("*" * 40 + "\n")
                     progress_bar.update(steps_per_epoch)
 

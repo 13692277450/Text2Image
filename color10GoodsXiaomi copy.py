@@ -419,7 +419,7 @@ def main():
     samples = []
 
     for item in full_ds:
-        lab = item["label"]
+        lab = item["label"] # pyright: ignore[reportCallIssue, reportArgumentType]
         if lab in selected_raw_labels and counts[lab] < per_class_limit:
             samples.append(item)
             counts[lab] += 1
@@ -516,7 +516,7 @@ def main():
                     print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "
                             f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch}")
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")
-                    print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")
+                    print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}") # pyright: ignore[reportPossiblyUnboundVariable]
                     print("*" * 40 + "\n")
             avg_loss = total_loss / len(dataset)
             

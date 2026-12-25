@@ -48,6 +48,7 @@ warmup_ratio = 0.05  # 总优化步数中用于线性升温的比例。
 ema_decay = 0.99  # EMA 每次保留旧影子权重的比例，越大平滑越强、响应越慢。
 clip_norm = 1.0  # 将梯度总范数限制在1.0，降低梯度过大的风险。
 transform_resize = 64  # 预训练时将图像缩放为 64x64。
+num_workers = 4  # 数据加载器的线程数，用于并行加载数据。
 
 TinyDiTDim = 256  # Transformer token 的隐藏维度。
 TinyDiTTextDim = 128  # 类别条件向量维度，需与文本编码器 embedding 一致。
@@ -404,12 +405,12 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
     full_ds = load_dataset("zh-plus/tiny-imagenet", split="train")
     dataset = full_ds  # 200类全部使用；训练集每类500张，避免逐条解码并复制100,000个样本。
             
-    sampler = DistributedSampler(dataset, num_replicas=world_size, rank=rank, shuffle=True)  # 为每个rank分配互不重叠的训练样本。
+    sampler = DistributedSampler(dataset, num_replicas=world_size, rank=rank, shuffle=True)  # type: ignore # 为每个rank分配互不重叠的训练样本。
     loader = DataLoader(  # 将当前rank负责的样本包装成可迭代批次。
-        dataset,  # 所有rank共享同一训练集定义，由sampler切分索引。
+        dataset,  # 所有rank共享同一训练集定义，由sampler切分索引。 # type: ignore
         batch_size=batch_size,  # 每张GPU上的局部batch大小。
         sampler=sampler,  # 使用分布式采样器切分数据并负责打乱。
-        num_workers=0,  # 在主进程加载数据，规避多进程文件句柄问题。
+        num_workers=num_workers,  # 在主进程加载数据，规避多进程文件句柄问题。
         collate_fn=collate_fn,
     )
 
@@ -429,7 +430,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
     text_encoder = DDP(text_encoder_core, device_ids=[local_rank], output_device=local_rank)  # 同步各GPU上的类别embedding梯度。
     torch.manual_seed(44 + rank)  # 参数已由DDP同步后，为每个rank设置独立CPU随机流。
     torch.cuda.manual_seed_all(44 + rank)  # 让不同GPU生成独立的扩散噪声和条件dropout掩码。
-    diffusion = SimpleDiffusion(T=T, device=device)  # 创建与训练时间步数匹配的前向噪声表和反向采样器。
+    diffusion = SimpleDiffusion(T=T, device=device)  # type: ignore # 创建与训练时间步数匹配的前向噪声表和反向采样器。
 
     ema = EMA(model_core, text_encoder_core, decay=ema_decay)  # 对底层模块维护EMA，避免checkpoint中出现DDP的module.前缀。
     params = list(model.parameters()) + list(text_encoder.parameters())  # 合并两个模块的可训练参数供优化器更新。
@@ -524,7 +525,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             avg_loss = epoch_loss.item() / len(dataset)
             if is_main:
                 print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")
-                progress_bar.update(1)
+                progress_bar.update(1) # type: ignore
 
             if (epoch + 1) % 5 == 0:
                 dist.barrier()
