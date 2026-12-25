@@ -48,6 +48,7 @@ warmup_ratio = 0.01  # 总优化步数中用于线性升温的比例。
 ema_decay = 0.99  # EMA 每次保留旧影子权重的比例，越大平滑越强、响应越慢。
 clip_norm = 1.0  # 将梯度总范数限制在1.0，降低梯度过大的风险。
 transform_resize = 64  # 预训练时将图像缩放为 64x64。
+num_workers = 0  # 在主进程加载数据，规避多进程文件句柄问题。
 
 TinyDiTDim = 256  # Transformer token 的隐藏维度。
 TinyDiTTextDim = 128  # 类别条件向量维度，需与文本编码器 embedding 一致。
@@ -393,7 +394,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
         device = "mps"
     else:
         device = "cpu"
-    torch.set_num_threads(4)  # 限制PyTorch CPU线程数，避免线程过度竞争。
+    # torch.set_num_threads(4)  # 限制PyTorch CPU线程数，避免线程过度竞争。
     print(f"使用设备Device: {device}")
     # ===== 加载 Tiny-ImageNet，筛选 10 类，每类最多 1000 张 =====
     print("加载 Tiny-ImageNet 数据集...")
@@ -416,7 +417,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
         dataset,  # DataLoader读取的底层Tiny-ImageNet数据集。 # pyright: ignore[reportArgumentType]
         batch_size=batch_size,  # 每个训练批次的样本数。
         shuffle=True,  # 每轮开始前打乱样本顺序。
-        num_workers=4,  # 在主进程加载数据，规避多进程文件句柄问题。
+        num_workers=num_workers,  # 在主进程加载数据，规避多进程文件句柄问题。
         collate_fn=collate_fn,
         multiprocessing_context="spawn",  # macOS 默认 spawn，显式写出避免 fork 问题
         persistent_workers=True,   # 保持数据加载器在训练过程中持续运行，避免数据加载阻塞训练。后续 epoch 复用，减少进程创建/fd 申请/释放的开销
@@ -451,7 +452,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
     window_loss = 0.0
     window_samples = 0
     start_time = datetime.now()  # 记录训练起始时刻，用于输出运行耗时。
-    progress_bar = tqdm(total=epochs, desc=f"Training epoch / epochs")  # 创建按epoch推进的终端进度条。
+    # progress_bar = tqdm(total=epochs, desc=f"Training epoch / epochs")  # 创建按epoch推进的终端进度条。
     # ==================== 训练 ====================
     if train_model:  # 训练开关开启时执行训练阶段。
         print("训练模型 Starting...")  # 输出训练开始提示。
@@ -525,7 +526,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
             avg_loss = total_loss / len(dataset)  # 将本轮样本加权损失除以训练集大小得到平均loss。
             print(f"Epoch {epoch+1} / {epochs}, avg_loss = {avg_loss:.6f}")  # 输出当前epoch的平均噪声预测损失。
-            progress_bar.update(1)  # 将进度条推进一个完整epoch。
+            # progress_bar.update(1)  # 将进度条推进一个完整epoch。
 
 
             # 每 50 epoch 保存一次并预览（200 类太多，10000 样本较少）

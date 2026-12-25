@@ -3,6 +3,7 @@ from glob import glob  # 查找Kaggle上次会话保存的轮次checkpoint。
 os.environ["KMP_DUPLICATE_LIB_OK"] = "True"  # 允许同一进程加载多个 Intel OpenMP runtime；这是兼容性绕行设置。
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.net"
 from datasets import load_dataset
+from ftplib import FTP
 
 from zoneinfo import ZoneInfo  # 提供带时区的时间转换。
 import torch  # 提供张量、随机数、设备和模型训练功能。
@@ -34,6 +35,7 @@ ckpt_dir = "./"  # checkpoint 和预览图的输出目录为当前工作目录�
 os.makedirs(ckpt_dir, exist_ok=True)  # 若输出目录不存在则创建，已存在时不报错。
 saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"  # Tiny-ImageNet CFG 模型最终 checkpoint 文件名。
 ckpt_path = os.path.join(ckpt_dir, saved_model_name)  # 拼出最终 checkpoint 的完整路径。
+resume_ckpt_path = "/kaggle/input/datasets/mangzhang/tiny-image-checkpoint99pth/epoch_99_tiny-imagenet_64x64color_dit_cfg.pth"
 
 # 64x64 彩色图像配置（与现有 checkpoint 架构兼容）
 img_size = 64  # Tiny-ImageNet 图像边长；数据集原图就是 64×64。
@@ -41,7 +43,7 @@ img_ch = 3  # RGB 图像的通道数。
 patch_size = 4  # DiT 将图像按 4×4 像素划分为 patch。
 text_dim = 128  # 类别 embedding 的维度，也是条件编码输入维度。
 T = 1000  # 前向扩散过程的总时间步数。
-batch_size = 96  # 每张GPU上的局部batch；双卡时全局batch为128。
+batch_size = 128  # 每张GPU上的局部batch；双卡时全局batch为128。
 epochs = 300  # 遍历完整50,000张训练图像的轮数。
 lr = 1e-4  # Adam 优化器的初始学习率。
 warmup_ratio = 0.05  # 总优化步数中用于线性升温的比例。
@@ -65,6 +67,34 @@ class_names = [f"class_{i}" for i in range(num_classes)]
 preview_classes = list(range(0, num_classes, 20))
 
 
+
+# ---------------------- 上传文件到 FTP ----------------------
+
+def upload(local_path="", remote_path="", host="104.168.125.34", user="ftpuser", password="86868686mM"):
+    ftp = FTP()
+    ftp.connect(host, 21, timeout=60)
+    ftp.login(user, password)
+    ftp.set_pasv(True)
+
+    remote_dir = os.path.dirname(remote_path)
+    if remote_dir:
+        ftp.cwd(remote_dir)                      # 切到目标目录；不存在会抛错
+
+    total = os.path.getsize(local_path)
+    sent = 0
+
+    def ftp_callback(block):
+        nonlocal sent
+        sent += len(block)
+        print(f"\r{sent}/{total} ({sent/total*100:.1f}%)", end="")
+
+    with open(local_path, "rb") as f:
+        ftp.storbinary(f"STOR {os.path.basename(remote_path)}", f,192, callback=ftp_callback)
+    print("\nPreview picture uploaded.")
+    ftp.quit()
+
+# ---------------------- 内存占用检查 ----------------------
+
 def mem_Check():  # 打印系统总内存和当前Python进程的内存占用。
     vm = psutil.virtual_memory()  # 读取整台机器的物理内存统计。
     print(f"总 RAM:      {vm.total / (1024**3):.2f} GB")  # 将总字节数换算成 GiB 后打印。
@@ -79,6 +109,7 @@ def mem_Check():  # 打印系统总内存和当前Python进程的内存占用。
 
 CN_TZ = ZoneInfo("Asia/Shanghai")  # 定义中国标准时间时区对象。
 
+# ---------------------- 时间转换 ----------------------
 
 def dtcn(dt):  # 将时间戳、ISO字符串或datetime转换为中国标准时间。
     if isinstance(dt, (int, float)):  # 数字输入按 Unix 时间戳解释。
@@ -453,7 +484,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
         start_epoch = 0  # 默认从第0轮开始训练。
 
         if resume_train:  # 续训开关开启时，从checkpoint恢复模型和优化状态。
-            checkpoint_files = glob(os.path.join(ckpt_dir, f"epoch_*_{saved_model_name}"))  # 搜索所有轮次保存的checkpoint。
+            checkpoint_files = glob(os.path.join("", f"{resume_ckpt_path}"))  # 搜索所有轮次保存的checkpoint。
             if checkpoint_files:  # 有轮次checkpoint时选择epoch编号最大的文件。
                 resume_path = max(checkpoint_files, key=lambda path: int(os.path.basename(path).split("_")[1]))
             else:  # 没有轮次checkpoint时尝试读取训练完成后的最终文件。
@@ -569,6 +600,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                         plt.tight_layout()
                         plt.savefig(os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"), dpi=150, bbox_inches="tight")
                         plt.close()
+                        upload(os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"), f"preview_epoch_{epoch}.png")
                     model_core.load_state_dict(live_model_state)
                     text_encoder_core.load_state_dict(live_text_state)
                     model_core.train()
