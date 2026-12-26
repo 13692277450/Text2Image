@@ -60,7 +60,7 @@ TinyDiTNumHeads = 8  # 每个自注意力层的头数；256可被8整除。
 # ===== CIF-ImageNet 有 200 个类别 =====
 num_classes = 200  # CIF-ImageNet 的类别总数。
 uncond_id = num_classes          # 类别 ID 200 专门表示无条件训练样本。
-cond_drop_prob = 0.3  # 训练时以30%概率将类别条件替换为无条件 ID。
+cond_drop_prob = 0.15  # 训练时以30%概率将类别条件替换为无条件 ID。
 guidance_scale = 2.0  # CFG 采样时放大条件预测相对无条件预测的强度。
 
 class_names = [f"class_{i}" for i in range(num_classes)]
@@ -90,7 +90,7 @@ def upload(local_path="", remote_path="", host="104.168.125.34", user="ftpuser",
 
     with open(local_path, "rb") as f:
         ftp.storbinary(f"STOR {os.path.basename(remote_path)}", f,192, callback=ftp_callback)
-    print("\nPreview picture uploaded.")
+    print("\nPreview picture ftp uploaded.")
     ftp.quit()
 
 # ---------------------- 内存占用检查 ----------------------
@@ -121,7 +121,7 @@ def dtcn(dt):  # 将时间戳、ISO字符串或datetime转换为中国标准时�
     return dt.astimezone(CN_TZ)  # 转换到中国标准时间后返回。
 
 
-# ---------------------- CIFAR-10 图像预处理 ----------------------
+# ---------------------- TinyDiT-ImageNet 图像预处理 ----------------------
 transform = transforms.Compose([
     transforms.RandomHorizontalFlip(p=0.5),  # 以50%概率水平翻转训练图像，增加方向变化。
     transforms.ToTensor(),  # 将PIL图像转换为(C,H,W)浮点张量，像素缩放到[0,1]。
@@ -423,9 +423,13 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
     local_rank = int(os.environ["LOCAL_RANK"])  # 读取当前进程负责的本机GPU编号。
     torch.cuda.set_device(local_rank)  # 将当前进程绑定到专属GPU，避免进程争用同一设备。
     device = torch.device("cuda", local_rank)  # 构造当前rank使用的CUDA设备对象。
+    
     rank = dist.get_rank()  # 取得全局rank编号，用于区分主进程和工作进程。
+    
     world_size = dist.get_world_size()  # 取得参与训练的GPU进程总数。
+    
     is_main = rank == 0  # 仅rank 0负责日志、checkpoint和预览图输出。
+    
     if world_size != 2:  # 本脚本按双GPU配置运行，进程数不为2时提前报错。
         raise RuntimeError(f"This script expects 2 GPU processes, got {world_size}.")
     torch.set_num_threads(4)  # 限制PyTorch CPU线程数，避免线程过度竞争。
@@ -457,10 +461,12 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
         text_dim=TinyDiTTextDim,  # 设置类别条件向量维度。
     ).to(device)  # 将底层模型参数移动到当前rank的GPU。
     text_encoder_core = ToyTextEncoder(num_classes=num_classes + 1, embed_dim=text_dim).to(device)  # 建立200类加1个无条件ID的embedding表。
+    
     model = DDP(model_core, device_ids=[local_rank], output_device=local_rank)  # 包装DiT并在反向传播时跨GPU同步梯度。
     text_encoder = DDP(text_encoder_core, device_ids=[local_rank], output_device=local_rank)  # 同步各GPU上的类别embedding梯度。
     torch.manual_seed(44 + rank)  # 参数已由DDP同步后，为每个rank设置独立CPU随机流。
     torch.cuda.manual_seed_all(44 + rank)  # 让不同GPU生成独立的扩散噪声和条件dropout掩码。
+    
     diffusion = SimpleDiffusion(T=T, device=device)  # type: ignore # 创建与训练时间步数匹配的前向噪声表和反向采样器。
 
     ema = EMA(model_core, text_encoder_core, decay=ema_decay)  # 对底层模块维护EMA，避免checkpoint中出现DDP的module.前缀。
@@ -479,6 +485,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
     if train_model:  # 训练开关开启时执行训练阶段。
         if is_main:
             print("双GPU DDP训练开始...")
+            
         model.train()  # 将DiT置于训练模式。
         text_encoder.train()  # 将类别编码器置于训练模式。
         start_epoch = 0  # 默认从第0轮开始训练。

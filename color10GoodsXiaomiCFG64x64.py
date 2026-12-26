@@ -19,6 +19,7 @@ from torch.optim.lr_scheduler import LambdaLR  # 按自定义函数调整优化�
 from datetime import datetime, timezone  # 用于记录时间和解释时间戳时区。
 import psutil  # 读取系统内存和当前进程 RSS。
 from tqdm.auto import tqdm  # 显示训练轮次进度条。
+from tabulate import tabulate
 
 
 # ===================== 全局配置（CIFAR-10） =====================
@@ -48,7 +49,7 @@ warmup_ratio = 0.01  # 总优化步数中用于线性升温的比例。
 ema_decay = 0.99  # EMA 每次保留旧影子权重的比例，越大平滑越强、响应越慢。
 clip_norm = 1.0  # 将梯度总范数限制在1.0，降低梯度过大的风险。
 transform_resize = 64  # 预训练时将图像缩放为 64x64。
-num_workers = 0  # 在主进程加载数据，规避多进程文件句柄问题。
+num_workers = 1  # 在主进程加载数据，规避多进程文件句柄问题。
 
 TinyDiTDim = 256  # Transformer token 的隐藏维度。
 TinyDiTTextDim = 128  # 类别条件向量维度，需与文本编码器 embedding 一致。
@@ -64,7 +65,7 @@ guidance_scale = 2.0  # CFG 采样时放大条件预测相对无条件预测的�
 class_names = [f"class_{i}" for i in range(num_classes)]
 preview_classes = list(range(0, num_classes, 20))
 
-
+# ---------------------- 内存检查 ----------------------
 def mem_Check():  # 打印系统总内存和当前Python进程的内存占用。
     vm = psutil.virtual_memory()  # 读取整台机器的物理内存统计。
     print(f"总 RAM:      {vm.total / (1024**3):.2f} GB")  # 将总字节数换算成 GiB 后打印。
@@ -79,7 +80,7 @@ def mem_Check():  # 打印系统总内存和当前Python进程的内存占用。
 
 CN_TZ = ZoneInfo("Asia/Shanghai")  # 定义中国标准时间时区对象。
 
-
+# ---------------------- 时间转换 ----------------------
 def dtcn(dt):  # 将时间戳、ISO字符串或datetime转换为中国标准时间。
     if isinstance(dt, (int, float)):  # 数字输入按 Unix 时间戳解释。
         dt = datetime.fromtimestamp(dt, tz=timezone.utc)  # 先构造成 UTC 时间。
@@ -88,6 +89,12 @@ def dtcn(dt):  # 将时间戳、ISO字符串或datetime转换为中国标准时�
     if dt.tzinfo is None:  # 对没有时区信息的 datetime 采用 UTC 作为默认时区。
         dt = dt.replace(tzinfo=timezone.utc)  # 只补上时区标记，不改变钟表时间。
     return dt.astimezone(CN_TZ)  # 转换到中国标准时间后返回。
+
+# ---------------------- 打印表格 ----------------------
+
+def printTable(data, headers):
+    print(tabulate(data, headers=headers, tablefmt="simple"))
+    print("-" * 30)  # 输出分隔线，便于查看连续日志。
 
 
 # ---------------------- CIFAR-10 图像预处理 ----------------------
@@ -480,6 +487,12 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             ema.shadow = ckpt["ema"]  # 恢复DiT的EMA影子权重。
             if "ema_text" in ckpt:  # 兼容checkpoint中可能缺少文本EMA的旧格式。
                 ema.shadow_text = ckpt["ema_text"]  # 恢复类别embedding的EMA影子权重。
+            resume_data = [
+                [start_epoch, gstep, resume_path],
+            ]
+            headers = ["Resum Epoch", "Resume Gstep","Resume Path"]
+            
+            printTable(resume_data, headers)
 
         for epoch in range(start_epoch, epochs):  # 从起始轮次循环到配置的总轮数。
             total_loss = 0.0  # 清零本轮按样本累计的损失。
