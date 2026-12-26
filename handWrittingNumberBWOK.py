@@ -367,7 +367,7 @@ def main():                                                  # 主函数
             "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4,
             "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
         }
-        prompt = "seven"                                     # 测试提示词
+        prompt = "six"                                     # 测试提示词
         cls_id = word_to_class[prompt]                       # 映射为类别 ID
         token_ids = torch.tensor([cls_id], device=device, dtype=torch.long)  # 类别 token
 

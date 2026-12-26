@@ -70,7 +70,7 @@ preview_classes = list(range(0, num_classes, 20))
 
 # ---------------------- 上传文件到 FTP ----------------------
 
-def upload(local_path="", remote_path="", host="104.168.125.34", user="ftpuser", password="86868686mM"):
+def ftp_upload(local_path="", remote_path="", host="104.168.125.34", user="ftpuser", password="86868686mM"):
     ftp = FTP()
     ftp.connect(host, 21, timeout=60)
     ftp.login(user, password)
@@ -565,7 +565,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")
                 progress_bar.update(1) # type: ignore
 
-            if (epoch + 1) % 5 == 0:
+            if (epoch + 1) % 50 == 0:
                 dist.barrier()
                 if is_main:
                     torch.save({
@@ -607,7 +607,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                         plt.tight_layout()
                         plt.savefig(os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"), dpi=150, bbox_inches="tight")
                         plt.close()
-                        upload(os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"), f"preview_epoch_{epoch}.png")
+                        ftp_upload(os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"), f"preview_epoch_{epoch}.png")
                     model_core.load_state_dict(live_model_state)
                     text_encoder_core.load_state_dict(live_text_state)
                     model_core.train()

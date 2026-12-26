@@ -417,7 +417,7 @@ def main():  # 根据开关执行CIFAR-10训练、checkpoint保存或模型诊�
     epoch = 0  # 初始化当前epoch计数器。
     gstep = 0  # 初始化全局优化步计数器。
     start_time = datetime.now()  # 记录训练起始时刻，用于输出运行耗时。
-    progress_bar = tqdm(total=epochs, desc=f"Training epoch / epochs")  # 创建按epoch推进的终端进度条。
+    # progress_bar = tqdm(total=epochs, desc=f"Training epoch / epochs")  # 创建按epoch推进的终端进度条。
     # ==================== 训练 ====================
     if train_model:  # 训练开关开启时执行训练阶段。
         print("训练模型 Starting...")  # 输出训练开始提示。
@@ -466,7 +466,7 @@ def main():  # 根据开关执行CIFAR-10训练、checkpoint保存或模型诊�
                 gstep += 1  # 增加全局训练更新步数。
                 total_loss += loss.item() * B  # 按样本数累计批次损失，便于计算样本加权平均值。
 
-                if gstep % 50 == 0:  # 每50次参数更新输出一次训练状态。
+                if gstep % 200 == 0:  # 每200次参数更新输出一次训练状态。
                     mem_Check()  # 打印系统及训练进程内存占用。
                     print("-" * 40 + "\n")  # 输出日志分隔线。
                     print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "  # 输出当前累计步数和本批次损失。
@@ -476,7 +476,7 @@ def main():  # 根据开关执行CIFAR-10训练、checkpoint保存或模型诊�
 
                 avg_loss = total_loss / len(dataset)  # 将本轮样本加权损失除以训练集大小得到平均loss。
                 print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")  # 输出当前epoch的平均噪声预测损失。
-                progress_bar.update(1)  # 将进度条推进一个完整epoch。
+                # progress_bar.update(1)  # 将进度条推进一个完整epoch。
             
 
             # 每 50 epoch 保存一次并预览（200 类太多，10000 样本较少）

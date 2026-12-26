@@ -26,42 +26,47 @@ from tabulate import tabulate
 torch.manual_seed(44)  # 固定 CPU 随机数种子，便于复现实验。
 torch.cuda.manual_seed_all(44)  # 固定所有 CUDA 设备的随机数种子。
 
-train_model = True  # True 时执行训练循环。
-test_model = False  # True 时加载 checkpoint 并运行后面的诊断与采样。
-resume_train = True  # False 表示从随机初始化开始，不读取已有训练状态。
+# ===================== 运行模式 =====================
+train_model = True       # 执行训练循环
+test_model = False       # 加载 checkpoint，跑诊断与采样
+resume_train = True      # False 表示随机初始化，不读旧状态
+CCP = False              # 保留开关，当前未使用
 
-CCP = False  # 当前脚本未使用的配置开关，保留原值和原代码结构。
-ckpt_dir = "./"  # checkpoint 和预览图的输出目录为当前工作目录。
-os.makedirs(ckpt_dir, exist_ok=True)  # 若输出目录不存在则创建，已存在时不报错。
-saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"  # Tiny-ImageNet CFG 模型最终 checkpoint 文件名。
-ckpt_path = os.path.join(ckpt_dir, saved_model_name)  # 拼出最终 checkpoint 的完整路径。
+# ===================== 路径 =====================
+ckpt_dir = "./"
+os.makedirs(ckpt_dir, exist_ok=True)
+saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"
+ckpt_path = os.path.join(ckpt_dir, saved_model_name)
 
-# 64x64 彩色图像配置（与现有 checkpoint 架构兼容）
-img_size = 64  # Tiny-ImageNet 图像边长；数据集原图就是 64×64。
-img_ch = 3  # RGB 图像的通道数。
-patch_size = 4  # DiT 将图像按 4×4 像素划分为 patch。
-text_dim = 128  # 类别 embedding 的维度，也是条件编码输入维度。
-T = 1000  # 前向扩散过程的总时间步数。
-batch_size = 128  # 每次优化更新使用的图像数量。
-epochs = 300  # 遍历完整50,000张训练图像的轮数。
-lr = 1e-4  # Adam 优化器的初始学习率。
-warmup_ratio = 0.01  # 总优化步数中用于线性升温的比例。
-ema_decay = 0.99  # EMA 每次保留旧影子权重的比例，越大平滑越强、响应越慢。
-clip_norm = 1.0  # 将梯度总范数限制在1.0，降低梯度过大的风险。
-transform_resize = 64  # 预训练时将图像缩放为 64x64。
-num_workers = 1  # 在主进程加载数据，规避多进程文件句柄问题。
+# ===================== 数据 =====================
+img_size = 64
+img_ch = 3
+transform_resize = 64
+num_classes = 200
+num_workers = 1          # 主进程加载，规避 Windows 多进程句柄问题
 
-TinyDiTDim = 256  # Transformer token 的隐藏维度。
-TinyDiTTextDim = 128  # 类别条件向量维度，需与文本编码器 embedding 一致。
-TinyDiTTimeDim = 256  # 时间步 sinusoidal embedding 经投影后的维度。
-TinyDiTDepth = 8  # DiT Block 的堆叠层数。
-TinyDiTNumHeads = 8  # 每个自注意力层的头数；256可被8整除。
-# ===== CIF-ImageNet 有 200 个类别 =====
-num_classes = 200  # CIF-ImageNet 的类别总数。
-uncond_id = num_classes          # 类别 ID 200 专门表示无条件训练样本。
-cond_drop_prob = 0.15  # 训练时以15%概率将类别条件替换为无条件 ID。
-guidance_scale = 2.0  # CFG 采样时放大条件预测相对无条件预测的强度。
+# ===================== 训练 =====================
+T = 1000
+batch_size = 128
+epochs = 300
+lr = 1e-4
+warmup_ratio = 0.01
+ema_decay = 0.99
+clip_norm = 1.0
+uncond_id = num_classes
+cond_drop_prob = 0.15
 
+# ===================== 模型 =====================
+patch_size = 4
+text_dim = 128
+TinyDiTDim = 256
+TinyDiTTextDim = 128
+TinyDiTTimeDim = 256
+TinyDiTDepth = 8
+TinyDiTNumHeads = 8
+
+# ===================== 采样 / 预览 =====================
+guidance_scale = 2.0
 class_names = [f"class_{i}" for i in range(num_classes)]
 preview_classes = list(range(0, num_classes, 20))
 
@@ -97,7 +102,7 @@ def printTable(data, headers):
     print("-" * 30)  # 输出分隔线，便于查看连续日志。
 
 
-# ---------------------- CIFAR-10 图像预处理 ----------------------
+# ---------------------- TinyDiT-ImageNet 图像预处理 ----------------------
 transform = transforms.Compose([
     transforms.RandomHorizontalFlip(p=0.5),  # 以50%概率水平翻转训练图像，增加方向变化。
     transforms.ToTensor(),  # 将PIL图像转换为(C,H,W)浮点张量，像素缩放到[0,1]。
@@ -488,10 +493,11 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             if "ema_text" in ckpt:  # 兼容checkpoint中可能缺少文本EMA的旧格式。
                 ema.shadow_text = ckpt["ema_text"]  # 恢复类别embedding的EMA影子权重。
             resume_data = [
-                [start_epoch, gstep, resume_path],
+                [start_epoch, gstep, total_steps, steps_per_epoch, resume_path],
+                
             ]
-            headers = ["Resum Epoch", "Resume Gstep","Resume Path"]
-            
+            headers = ["Resum Epoch", "Resume Gstep","Total Steps","Steps per Epoch","Resume Path"]
+            print("\n")
             printTable(resume_data, headers)
 
         for epoch in range(start_epoch, epochs):  # 从起始轮次循环到配置的总轮数。
