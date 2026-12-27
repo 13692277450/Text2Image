@@ -1,5 +1,5 @@
 from glob import glob
-import os  # 用于环境变量配置、目录创建和路径拼接。
+import os  # 用于环境变量配置、目录创建和路径拼接。111111111111111111111
 os.environ["KMP_DUPLICATE_LIB_OK"] = "True"  # 允许同一进程加载多个 Intel OpenMP runtime；这是兼容性绕行设置。
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.net"
 # os.environ["HF_HUB_OFFLINE"] = "1"
