@@ -317,7 +317,7 @@ class SimpleDiffusion:  # 管理前向加噪日程以及DDIM/CFG反向采样。
             sigma = eta * torch.sqrt(torch.clamp(  # 计算DDIM随机项的标准差；eta=0时使用确定性采样。
                 (1 - alpha_bar_next) / (1 - alpha_bar) * (1 - alpha_bar / alpha_bar_next), min=0.0  # 将数值误差导致的负值截为0。
             ))
-            pred_x0 = (x - torch.sqrt(1 - alpha_bar) * pred_noise) / torch.sqrt(alpha_bar)  # 从当前带噪图和噪声预测估计原图。
+            pred_x0 = (x - torch.sqrt(1 - alpha_bar) * pred_noise) / torch.sqrt(alpha_bar)  # 从当前带噪图和噪声预测估计原图。没 clamp .clamp(-1.0, 1.0)
             dir_xt = torch.sqrt(torch.clamp(1 - alpha_bar_next - sigma ** 2, min=0.0)) * pred_noise  # 计算沿噪声方向保留到下一步的分量。
             x = torch.sqrt(alpha_bar_next) * pred_x0 + dir_xt  # 组合原图估计和方向项，得到下一步状态。
             if sigma > 0:  # 仅随机DDIM设置需要额外注入噪声。
@@ -343,7 +343,7 @@ class SimpleDiffusion:  # 管理前向加噪日程以及DDIM/CFG反向采样。
             sigma = eta * torch.sqrt(torch.clamp(  # 计算DDIM的随机噪声尺度。
                 (1 - alpha_bar_next) / (1 - alpha_bar) * (1 - alpha_bar / alpha_bar_next), min=0.0  # 截断舍入误差造成的负数。
             ))
-            pred_x0 = (x - torch.sqrt(1 - alpha_bar) * pred_noise) / torch.sqrt(alpha_bar)  # 使用CFG合成噪声反推出当前原图估计。
+            pred_x0 = (x - torch.sqrt(1 - alpha_bar) * pred_noise) / torch.sqrt(alpha_bar)  # 使用CFG合成噪声反推出当前原图估计。没 clamp .clamp(-1.0, 1.0)
             dir_xt = torch.sqrt(torch.clamp(1 - alpha_bar_next - sigma ** 2, min=0.0)) * pred_noise  # 计算前往下一噪声等级的方向分量。
             x = torch.sqrt(alpha_bar_next) * pred_x0 + dir_xt  # 更新当前样本为下一反向扩散状态。
             if sigma > 0:  # eta大于0时执行随机采样项。

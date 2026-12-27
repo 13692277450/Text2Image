@@ -20,7 +20,8 @@ from datetime import datetime, timezone  # 用于记录时间和解释时间戳�
 import psutil  # 读取系统内存和当前进程 RSS。
 from tqdm.auto import tqdm  # 显示训练轮次进度条。
 from tabulate import tabulate
-
+from torch.utils.tensorboard import SummaryWriter
+from PIL import Image
 
 # ===================== 全局配置（CIFAR-10） =====================
 torch.manual_seed(44)  # 固定 CPU 随机数种子，便于复现实验。
@@ -28,8 +29,8 @@ torch.cuda.manual_seed_all(44)  # 固定所有 CUDA 设备的随机数种子。
 
 class Config():
     # ===================== 运行模式 =====================
-    train_model = False       # 执行训练循环
-    test_model = True       # 加载 checkpoint，跑诊断与采样
+    train_model = True       # 执行训练循环
+    test_model = False       # 加载 checkpoint，跑诊断与采样
     resume_train = False      # False 表示随机初始化，不读旧状态
     CCP = False              # 保留开关，当前未使用
 
@@ -38,7 +39,8 @@ class Config():
     os.makedirs(ckpt_dir, exist_ok=True)
     saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"
     ckpt_path = os.path.join(ckpt_dir, saved_model_name)
-
+    tblog_dir = os.path.join("./", "tb_logs")
+    os.makedirs(tblog_dir, exist_ok=True)
     # ===================== 数据 =====================
     img_size = 64
     img_ch = 3
@@ -49,25 +51,25 @@ class Config():
     # ===================== 训练 =====================
     T = 1000
     batch_size = 128
-    epochs = 300
-    lr = 1e-4
+    epochs = 500
+    lr = 3e-4
     warmup_ratio = 0.01
-    ema_decay = 0.99
+    ema_decay = 0.999
     clip_norm = 1.0
     uncond_id = num_classes
-    cond_drop_prob = 0.15
+    cond_drop_prob = 0.1
 
     # ===================== 模型 =====================
     patch_size = 4
-    text_dim = 128
+    text_dim = 256
     TinyDiTDim = 256
-    TinyDiTTextDim = 128
+    TinyDiTTextDim = 256
     TinyDiTTimeDim = 256
     TinyDiTDepth = 8
     TinyDiTNumHeads = 8
 
     # ===================== 采样 / 预览 =====================
-    guidance_scale = 2.0
+    guidance_scale = 2.5
     test_step = 2500
     class_names = [f"class_{i}" for i in range(num_classes)]
     preview_classes = list(range(0, num_classes, 20))
@@ -220,7 +222,7 @@ class DiTBlock(nn.Module):  # 组合条件调制、自注意力和前馈网络�
 
 # ---------------------- TinyDiT 主干 ----------------------
 class TinyDiT(nn.Module):  # 将图像切成patch并预测每个像素位置的扩散噪声。
-    def __init__(self, img_size=32, patch_size=4, img_ch=3, dim=cfg.TinyDiTDim,  # 配置图像、patch和Transformer隐藏维度。
+    def __init__(self, img_size=cfg.img_size, patch_size=cfg.patch_size, img_ch=cfg.img_ch, dim=cfg.TinyDiTDim,  # 配置图像、patch和Transformer隐藏维度。
                  depth=cfg.TinyDiTDepth, num_heads=cfg.TinyDiTNumHeads,  # 配置DiT块数和每块注意力头数。
                  time_dim=cfg.TinyDiTTimeDim, text_dim=cfg.TinyDiTTextDim):  # 配置时间条件和类别条件的输入维度。
         super().__init__()  # 初始化模块基类并准备注册模型参数。
@@ -404,13 +406,19 @@ def collate_fn(batch):
     return images, labels
 # ====================== 主函数 ======================
 def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型诊断采样。
+    writer = None
+    
+    log_dir = os.path.join(cfg.tblog_dir, "runs")
+    os.makedirs(log_dir, exist_ok=True)
+    writer = SummaryWriter(log_dir=log_dir)
+    
     if torch.cuda.is_available():
         device = "cuda"
     elif torch.backends.mps.is_available():
         device = "mps"
     else:
         device = "cpu"
-    # torch.set_num_threads(4)  # 限制PyTorch CPU线程数，避免线程过度竞争。
+    torch.set_num_threads(4)  # 限制PyTorch CPU线程数，避免线程过度竞争。
     print(f"使用设备Device: {device}")
     # ===== 加载 Tiny-ImageNet，筛选 10 类，每类最多 1000 张 =====
     print("加载 Tiny-ImageNet 数据集...")
@@ -551,10 +559,15 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             avg_loss = total_loss / len(dataset)  # 将本轮样本加权损失除以训练集大小得到平均loss。
             print(f"Epoch {epoch+1} / {cfg.epochs}, avg_loss = {avg_loss:.6f}")  # 输出当前epoch的平均噪声预测损失。
             # progress_bar.update(1)  # 将进度条推进一个完整epoch。
+            if writer is not None:
+                writer.add_scalar("train/avg_loss", avg_loss, epoch + 1)
+                writer.add_scalar("train/loss_epoch", avg_loss, epoch + 1)
+                writer.add_scalar("train/lr", scheduler.get_last_lr()[0], gstep)
 
 
-            # 每 30 epoch 保存一次并预览（200 类太多，10000 样本较少）
-            if (epoch + 1) % 30 == 0:  # 每30轮保存checkpoint并生成固定噪声种子的类别预览。
+
+            # 每 5 epoch 保存一次并预览（200 类太多，10000 样本较少）
+            if (epoch + 1) % 50 == 0:  # 每5轮保存checkpoint并生成固定噪声种子的类别预览。
                 torch.save({  # 将当前训练状态写入轮次专属checkpoint。
                     "model": model.state_dict(),  # 保存DiT当前参数。
                     "text_encoder": text_encoder.state_dict(),  # 保存类别embedding当前参数。
@@ -566,7 +579,8 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                     "gstep": gstep,  # 保存累计优化更新步数。
                 }, os.path.join(cfg.ckpt_dir, f"epoch_{epoch}_{cfg.saved_model_name}"))  # 生成带epoch编号的checkpoint路径并写入。
                 print(f"Saved checkpoint at epoch {epoch}\n")  # 报告checkpoint保存完成。
-
+            if (epoch + 1) % 5 == 0:  # 每5轮保存checkpoint并生成固定噪声种子的类别预览。
+                mem_Check()
                 live_model_state = {k: v.detach().clone() for k, v in model.state_dict().items()}  # 暂存未平滑的训练模型权重。
                 live_text_state = {k: v.detach().clone() for k, v in text_encoder.state_dict().items()}  # 暂存未平滑的条件embedding权重。（预览前代码会调用 ema.apply()，把平滑后的EMA权重载入模型；预览结束后再用 load_state_dict(live_model_state) 和 load_state_dict(live_text_state) 恢复这两份备份。这样后续训练仍从原来的实时训练权重继续，不会意外从EMA预览权重继续更新。）
                 ema.apply()  # 将模型和类别编码器临时切换为EMA权重用于预览。
@@ -591,9 +605,13 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                         axs[row][col].set_title(cfg.class_names[cls], fontsize=8)  # 用类别名称标注子图标题。
                         axs[row][col].axis("off")  # 隐藏坐标轴以突出图像内容。
                     plt.tight_layout()  # 自动调整子图间距，避免标题和图片重叠。
-                    plt.savefig(os.path.join(cfg.ckpt_dir, f"preview_64x64_epoch_{epoch}.png"), dpi=150, bbox_inches="tight")  # 保存当前epoch的类别预览图。
-                    print(f"Preview saved to preview_64x64_epoch_{epoch}.png")  # 输出预览图路径提示。
+                    plt.savefig(os.path.join(cfg.ckpt_dir, f"preMac_64x64_epoch_{epoch}.png"), dpi=150, bbox_inches="tight")  # 保存当前epoch的类别预览图。
+                    print(f"Preview saved to preMac_64x64_epoch_{epoch}.png")  # 输出预览图路径提示。
                     plt.close()  # 释放当前Matplotlib画布资源。
+                    if writer is not None:
+                        img = Image.open(os.path.join(cfg.tblog_dir, f"preMac_64x64_epoch_{epoch}.png")).convert("RGB")
+                        writer.add_image("preview/classes", np.array(img), epoch + 1, dataformats="HWC")
+
                 model.load_state_dict(live_model_state)  # 恢复预览前暂存的训练模型权重。
                 text_encoder.load_state_dict(live_text_state)  # 恢复预览前暂存的类别embedding权重。
                 model.train()  # 恢复DiT训练模式以继续优化。
@@ -610,7 +628,9 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             "gstep": gstep,  # 记录训练累计优化步数。
         }, cfg.ckpt_path)  # 将状态字典写入配置的最终checkpoint路径。
         print(f"Final saved to {cfg.ckpt_path}, total time: {datetime.now() - start_time}")  # 输出最终文件路径和总训练耗时。
-
+        if writer is not None:
+            writer.flush()
+            writer.close()
     # ==================== 测试（带完整诊断） ====================
     if cfg.test_model:  # 测试开关开启时运行checkpoint加载、诊断和图片生成。
         print("=" * 60)  # 打印测试区块的上边界。
