@@ -26,49 +26,53 @@ from tabulate import tabulate
 torch.manual_seed(44)  # 固定 CPU 随机数种子，便于复现实验。
 torch.cuda.manual_seed_all(44)  # 固定所有 CUDA 设备的随机数种子。
 
-# ===================== 运行模式 =====================
-train_model = True       # 执行训练循环
-test_model = False       # 加载 checkpoint，跑诊断与采样
-resume_train = True      # False 表示随机初始化，不读旧状态
-CCP = False              # 保留开关，当前未使用
+class Config():
+    # ===================== 运行模式 =====================
+    train_model = False       # 执行训练循环
+    test_model = True       # 加载 checkpoint，跑诊断与采样
+    resume_train = False      # False 表示随机初始化，不读旧状态
+    CCP = False              # 保留开关，当前未使用
 
-# ===================== 路径 =====================
-ckpt_dir = "./"
-os.makedirs(ckpt_dir, exist_ok=True)
-saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"
-ckpt_path = os.path.join(ckpt_dir, saved_model_name)
+    # ===================== 路径 =====================
+    ckpt_dir = "./"
+    os.makedirs(ckpt_dir, exist_ok=True)
+    saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"
+    ckpt_path = os.path.join(ckpt_dir, saved_model_name)
 
-# ===================== 数据 =====================
-img_size = 64
-img_ch = 3
-transform_resize = 64
-num_classes = 200
-num_workers = 1          # 主进程加载，规避 Windows 多进程句柄问题
+    # ===================== 数据 =====================
+    img_size = 64
+    img_ch = 3
+    transform_resize = 64
+    num_classes = 200
+    num_workers = 1          # 主进程加载，规避 Windows 多进程句柄问题
+    class_names = []
+    # ===================== 训练 =====================
+    T = 1000
+    batch_size = 128
+    epochs = 300
+    lr = 1e-4
+    warmup_ratio = 0.01
+    ema_decay = 0.99
+    clip_norm = 1.0
+    uncond_id = num_classes
+    cond_drop_prob = 0.15
 
-# ===================== 训练 =====================
-T = 1000
-batch_size = 128
-epochs = 300
-lr = 1e-4
-warmup_ratio = 0.01
-ema_decay = 0.99
-clip_norm = 1.0
-uncond_id = num_classes
-cond_drop_prob = 0.15
+    # ===================== 模型 =====================
+    patch_size = 4
+    text_dim = 128
+    TinyDiTDim = 256
+    TinyDiTTextDim = 128
+    TinyDiTTimeDim = 256
+    TinyDiTDepth = 8
+    TinyDiTNumHeads = 8
 
-# ===================== 模型 =====================
-patch_size = 4
-text_dim = 128
-TinyDiTDim = 256
-TinyDiTTextDim = 128
-TinyDiTTimeDim = 256
-TinyDiTDepth = 8
-TinyDiTNumHeads = 8
-
-# ===================== 采样 / 预览 =====================
-guidance_scale = 2.0
-class_names = [f"class_{i}" for i in range(num_classes)]
-preview_classes = list(range(0, num_classes, 20))
+    # ===================== 采样 / 预览 =====================
+    guidance_scale = 2.0
+    test_step = 2500
+    class_names = [f"class_{i}" for i in range(num_classes)]
+    preview_classes = list(range(0, num_classes, 20))
+    
+cfg = Config()
 
 # ---------------------- 内存检查 ----------------------
 def mem_Check():  # 打印系统总内存和当前Python进程的内存占用。
@@ -216,9 +220,9 @@ class DiTBlock(nn.Module):  # 组合条件调制、自注意力和前馈网络�
 
 # ---------------------- TinyDiT 主干 ----------------------
 class TinyDiT(nn.Module):  # 将图像切成patch并预测每个像素位置的扩散噪声。
-    def __init__(self, img_size=32, patch_size=4, img_ch=3, dim=TinyDiTDim,  # 配置图像、patch和Transformer隐藏维度。
-                 depth=TinyDiTDepth, num_heads=TinyDiTNumHeads,  # 配置DiT块数和每块注意力头数。
-                 time_dim=TinyDiTTimeDim, text_dim=TinyDiTTextDim):  # 配置时间条件和类别条件的输入维度。
+    def __init__(self, img_size=32, patch_size=4, img_ch=3, dim=cfg.TinyDiTDim,  # 配置图像、patch和Transformer隐藏维度。
+                 depth=cfg.TinyDiTDepth, num_heads=cfg.TinyDiTNumHeads,  # 配置DiT块数和每块注意力头数。
+                 time_dim=cfg.TinyDiTTimeDim, text_dim=cfg.TinyDiTTextDim):  # 配置时间条件和类别条件的输入维度。
         super().__init__()  # 初始化模块基类并准备注册模型参数。
         assert img_size % patch_size == 0  # 要求图像边长可被patch边长整除。
         self.img_size = img_size  # 保存图像边长，forward中用于恢复图像尺寸。
@@ -417,6 +421,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
     per_class_limit = 1000
     counts = {k: 0 for k in selected_raw_labels}
     samples = []
+    cfg.class_names = full_ds.features["label"].names
 
     for item in full_ds:
         lab = item["label"] # pyright: ignore[reportArgumentType, reportCallIssue]
@@ -427,9 +432,9 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             
     loader = DataLoader(  # 将样本集包装成可迭代的小批次。
         dataset,  # DataLoader读取的底层Tiny-ImageNet数据集。 # pyright: ignore[reportArgumentType]
-        batch_size=batch_size,  # 每个训练批次的样本数。
+        batch_size=cfg.batch_size,  # 每个训练批次的样本数。
         shuffle=True,  # 每轮开始前打乱样本顺序。
-        num_workers=num_workers,  # 在主进程加载数据，规避多进程文件句柄问题。
+        num_workers=cfg.num_workers,  # 在主进程加载数据，规避多进程文件句柄问题。
         collate_fn=collate_fn,
         multiprocessing_context="spawn",  # macOS 默认 spawn，显式写出避免 fork 问题
         persistent_workers=True,   # 保持数据加载器在训练过程中持续运行，避免数据加载阻塞训练。后续 epoch 复用，减少进程创建/fd 申请/释放的开销
@@ -438,25 +443,25 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
     # ===== 模型 =====
     model = TinyDiT(  # 根据当前配置构造噪声预测DiT网络。
-        img_size=img_size,  # 设置输入和输出图像边长。
-        patch_size=patch_size,  # 设置patch切分尺寸。
-        img_ch=img_ch,  # 设置RGB输入通道数。
-        dim=TinyDiTDim,  # 设置Transformer隐藏维度。
-        depth=TinyDiTDepth,  # 设置DiT块数。
-        num_heads=TinyDiTNumHeads,  # 设置每块的注意力头数。
-        time_dim=TinyDiTTimeDim,  # 设置扩散时间条件向量维度。
-        text_dim=TinyDiTTextDim,  # 设置类别条件向量维度。
+        img_size=cfg.img_size,  # 设置输入和输出图像边长。
+        patch_size=cfg.patch_size,  # 设置patch切分尺寸。
+        img_ch=cfg.img_ch,  # 设置RGB输入通道数。
+        dim=cfg.TinyDiTDim,  # 设置Transformer隐藏维度。
+        depth=cfg.TinyDiTDepth,  # 设置DiT块数。
+        num_heads=cfg.TinyDiTNumHeads,  # 设置每块的注意力头数。
+        time_dim=cfg.TinyDiTTimeDim,  # 设置扩散时间条件向量维度。
+        text_dim=cfg.TinyDiTTextDim,  # 设置类别条件向量维度。
     ).to(device)  # 将模型参数移动到所选计算设备。
-    text_encoder = ToyTextEncoder(num_classes=num_classes + 1, embed_dim=text_dim).to(device)  # 建立10类加1个无条件ID的embedding表并放到设备上。
-    diffusion = SimpleDiffusion(T=T, device=device)  # 创建与训练时间步数匹配的前向噪声表和反向采样器。
+    text_encoder = ToyTextEncoder(num_classes=cfg.num_classes + 1, embed_dim=cfg.text_dim).to(device)  # 建立10类加1个无条件ID的embedding表并放到设备上。
+    diffusion = SimpleDiffusion(T=cfg.T, device=device)  # 创建与训练时间步数匹配的前向噪声表和反向采样器。
 
-    ema = EMA(model, text_encoder, decay=ema_decay)  # 为DiT和类别embedding初始化指数移动平均副本。
+    ema = EMA(model, text_encoder, decay=cfg.ema_decay)  # 为DiT和类别embedding初始化指数移动平均副本。
     params = list(model.parameters()) + list(text_encoder.parameters())  # 合并两个模块的可训练参数供优化器更新。
-    optimizer = torch.optim.Adam(params, lr=lr)  # 使用Adam根据损失梯度更新参数。
+    optimizer = torch.optim.Adam(params, lr=cfg.lr)  # 使用Adam根据损失梯度更新参数。
 
     steps_per_epoch = len(loader)  # 计算一轮遍历完全部训练集需要的批次数。
-    total_steps = epochs * steps_per_epoch  # 计算完整训练计划的优化更新总数。
-    warmup_steps = int(warmup_ratio * total_steps)  # 将预热比例转换为优化步数。
+    total_steps = cfg.epochs * steps_per_epoch  # 计算完整训练计划的优化更新总数。
+    warmup_steps = int(cfg.warmup_ratio * total_steps)  # 将预热比例转换为优化步数。
     scheduler = get_cosine_schedule_with_warmup(optimizer, warmup_steps, total_steps)  # 创建预热加余弦衰减学习率计划。
     epoch = 0  # 初始化当前epoch计数器。
     gstep = 0  # 初始化全局优化步计数器。
@@ -466,21 +471,21 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
     start_time = datetime.now()  # 记录训练起始时刻，用于输出运行耗时。
     # progress_bar = tqdm(total=epochs, desc=f"Training epoch / epochs")  # 创建按epoch推进的终端进度条。
     # ==================== 训练 ====================
-    if train_model:  # 训练开关开启时执行训练阶段。
+    if cfg.train_model:  # 训练开关开启时执行训练阶段。
         print("训练模型 Starting...")  # 输出训练开始提示。
         model.train()  # 将DiT置于训练模式。
         text_encoder.train()  # 将类别编码器置于训练模式。
         start_epoch = 0  # 默认从第0轮开始训练。
 
-        if resume_train:  # 续训开关开启时，从checkpoint恢复模型和优化状态。
+        if cfg.resume_train:  # 续训开关开启时，从checkpoint恢复模型和优化状态。
             print("恢复训练模型 Starting...")  # 输出正在恢复训练的提示。
-            checkpoint_files = glob(os.path.join("", f"epoch_*_{saved_model_name}"))  # 搜索所有轮次保存的checkpoint。
+            checkpoint_files = glob(os.path.join("", f"epoch_*_{cfg.saved_model_name}"))  # 搜索所有轮次保存的checkpoint。
             if checkpoint_files:  # 有轮次checkpoint时选择epoch编号最大的文件。
                 resume_path = max(checkpoint_files, key=lambda path: int(os.path.basename(path).split("_")[1]))
             else:  # 没有轮次checkpoint时尝试读取训练完成后的最终文件。
-                resume_path = ckpt_path
+                resume_path = cfg.saved_model_name
             if not os.path.exists(resume_path):  # 两种checkpoint都没有时明确报错，避免静默从头训练。
-                raise FileNotFoundError(f"No checkpoint found to resume from in {ckpt_dir}")
+                raise FileNotFoundError(f"No checkpoint found to resume from in {cfg.saved_model_name}")
             ckpt = torch.load(resume_path, map_location=device, weights_only=False)  # 将checkpoint读取到当前GPU。
             # ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)  # 将checkpoint读取到当前设备。
             model.load_state_dict(ckpt["model"], strict=True)  # 严格恢复DiT所有参数，结构不匹配时抛出异常。
@@ -500,7 +505,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             print("\n")
             printTable(resume_data, headers)
 
-        for epoch in range(start_epoch, epochs):  # 从起始轮次循环到配置的总轮数。
+        for epoch in range(start_epoch, cfg.epochs):  # 从起始轮次循环到配置的总轮数。
             total_loss = 0.0  # 清零本轮按样本累计的损失。
             mem_Check()  # 打印系统及训练进程内存占用。
 
@@ -510,11 +515,11 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
                 # CFG: 随机丢弃条件
                 B = x.size(0)  # 读取当前批次实际样本数，末尾批次可能较小。
-                drop_mask = torch.rand(B, device=device) < cond_drop_prob  # 为批次内各样本独立抽取是否丢弃条件的布尔掩码。
+                drop_mask = torch.rand(B, device=device) < cfg.cond_drop_prob  # 为批次内各样本独立抽取是否丢弃条件的布尔掩码。
                 labels = labels.clone()  # 复制标签，避免原地修改DataLoader返回的标签张量。
-                labels[drop_mask] = uncond_id  # 将掩码命中的标签替换为无条件类别ID。
+                labels[drop_mask] = cfg.uncond_id  # 将掩码命中的标签替换为无条件类别ID。
 
-                t = torch.randint(0, T, (B,), device=device, dtype=torch.long)  # 为每张图独立均匀采样一个扩散时间步。
+                t = torch.randint(0, cfg.T, (B,), device=device, dtype=torch.long)  # 为每张图独立均匀采样一个扩散时间步。
                 xt, noise = diffusion.add_noise(x, t)  # 对干净图像加噪并保留实际加入的噪声作为监督目标。
                 text_emb = text_encoder(labels)  # 将条件类别ID转换为模型可用的embedding。
 
@@ -523,7 +528,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
                 optimizer.zero_grad()  # 清除上一个批次遗留的梯度。
                 loss.backward()  # 反向传播，计算所有可训练参数的梯度。
-                torch.nn.utils.clip_grad_norm_(params, clip_norm)  # 对合并参数的梯度范数做裁剪。
+                torch.nn.utils.clip_grad_norm_(params, cfg.clip_norm)  # 对合并参数的梯度范数做裁剪。
                 optimizer.step()  # 根据当前梯度执行一次Adam参数更新。
                 scheduler.step()  # 在本次优化后推进学习率调度器一步。
                 ema.update()  # 将新训练权重合并进EMA影子权重。
@@ -539,17 +544,17 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 if gstep % 500 == 0:  # 每500次参数更新输出一次训练状态。
                     print("-" * 40 + "\n")  # 输出日志分隔线。
                     print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "  # 输出当前累计步数和本批次损失。
-                        f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch+1} / {epochs}")  # 接上输出当前学习率和epoch编号。
+                        f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch+1} / {cfg.epochs}")  # 接上输出当前学习率和epoch编号。
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")  # 输出当前时间和从训练开始累计的耗时。
                     print("*" * 40 + "\n")  # 输出另一条分隔线以区分日志块。
 
             avg_loss = total_loss / len(dataset)  # 将本轮样本加权损失除以训练集大小得到平均loss。
-            print(f"Epoch {epoch+1} / {epochs}, avg_loss = {avg_loss:.6f}")  # 输出当前epoch的平均噪声预测损失。
+            print(f"Epoch {epoch+1} / {cfg.epochs}, avg_loss = {avg_loss:.6f}")  # 输出当前epoch的平均噪声预测损失。
             # progress_bar.update(1)  # 将进度条推进一个完整epoch。
 
 
-            # 每 50 epoch 保存一次并预览（200 类太多，10000 样本较少）
-            if (epoch + 1) % 50 == 0:  # 每50轮保存checkpoint并生成固定噪声种子的类别预览。
+            # 每 30 epoch 保存一次并预览（200 类太多，10000 样本较少）
+            if (epoch + 1) % 30 == 0:  # 每30轮保存checkpoint并生成固定噪声种子的类别预览。
                 torch.save({  # 将当前训练状态写入轮次专属checkpoint。
                     "model": model.state_dict(),  # 保存DiT当前参数。
                     "text_encoder": text_encoder.state_dict(),  # 保存类别embedding当前参数。
@@ -559,7 +564,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                     "ema_text": ema.shadow_text,  # 保存类别embedding的平滑权重副本。
                     "epoch": epoch,  # 保存从0开始编号的当前epoch。
                     "gstep": gstep,  # 保存累计优化更新步数。
-                }, os.path.join(ckpt_dir, f"epoch_{epoch}_{saved_model_name}"))  # 生成带epoch编号的checkpoint路径并写入。
+                }, os.path.join(cfg.ckpt_dir, f"epoch_{epoch}_{cfg.saved_model_name}"))  # 生成带epoch编号的checkpoint路径并写入。
                 print(f"Saved checkpoint at epoch {epoch}\n")  # 报告checkpoint保存完成。
 
                 live_model_state = {k: v.detach().clone() for k, v in model.state_dict().items()}  # 暂存未平滑的训练模型权重。
@@ -568,26 +573,26 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 model.eval()  # 关闭DiT中的训练模式行为，进入推理模式。
                 text_encoder.eval()  # 将类别编码器设为推理模式。
                 with torch.no_grad():  # 预览不需要梯度，可节省显存和计算。
-                    uncond_emb = text_encoder(torch.tensor([uncond_id], device=device, dtype=torch.long))  # 取得无条件类别的embedding。
+                    uncond_emb = text_encoder(torch.tensor([cfg.uncond_id], device=device, dtype=torch.long))  # 取得无条件类别的embedding。
                     fig, axs = plt.subplots(2, 5, figsize=(10, 4))  # 创建两行五列画布显示10个类别。
-                    for idx, cls in enumerate(preview_classes):  # 逐个遍历计划预览的类别。
+                    for idx, cls in enumerate(cfg.preview_classes):  # 逐个遍历计划预览的类别。
                         torch.manual_seed(1000 + cls)  # 为各类别固定独立随机种子，便于跨epoch比较。
                         tid = torch.tensor([cls], device=device, dtype=torch.long)  # 将类别编号构造成设备上的一元素张量。
                         emb = text_encoder(tid)  # 查表取得该类别的条件embedding。
                         img = diffusion.ddim_sample_cfg(  # 使用classifier-free guidance执行DDIM采样。
                             model, emb, uncond_emb,  # 传入模型、条件embedding和无条件embedding。
-                            shape=(1, 3, img_size, img_size), steps=100,  # 指定单张32×32 RGB输出及100个反向采样步。
-                            guidance_scale=guidance_scale  # 使用全局CFG引导强度。
+                            shape=(1, 3, cfg.img_size, cfg.img_size), steps=100,  # 指定单张32×32 RGB输出及100个反向采样步。
+                            guidance_scale=cfg.guidance_scale  # 使用全局CFG引导强度。
                         )
                         img = (img.clamp(-1, 1) + 1) / 2  # 限制输出到训练范围并映射至显示范围[0,1]。
                         img_np = img[0].permute(1, 2, 0).cpu().numpy()  # 去掉batch维、转为HWC并移至CPU供Matplotlib显示。
                         row, col = idx // 5, idx % 5  # 将类别序号换算为画布中的行列位置。
                         axs[row][col].imshow(img_np)  # 在对应子图中显示生成图像。
-                        axs[row][col].set_title(class_names[cls], fontsize=8)  # 用类别名称标注子图标题。
+                        axs[row][col].set_title(cfg.class_names[cls], fontsize=8)  # 用类别名称标注子图标题。
                         axs[row][col].axis("off")  # 隐藏坐标轴以突出图像内容。
                     plt.tight_layout()  # 自动调整子图间距，避免标题和图片重叠。
-                    plt.savefig(os.path.join(ckpt_dir, f"preview_epoch64x64_{epoch}.png"), dpi=150, bbox_inches="tight")  # 保存当前epoch的类别预览图。
-                    print(f"Preview saved to preview_epoch64x64_{epoch}.png")  # 输出预览图路径提示。
+                    plt.savefig(os.path.join(cfg.ckpt_dir, f"preview_64x64_epoch_{epoch}.png"), dpi=150, bbox_inches="tight")  # 保存当前epoch的类别预览图。
+                    print(f"Preview saved to preview_64x64_epoch_{epoch}.png")  # 输出预览图路径提示。
                     plt.close()  # 释放当前Matplotlib画布资源。
                 model.load_state_dict(live_model_state)  # 恢复预览前暂存的训练模型权重。
                 text_encoder.load_state_dict(live_text_state)  # 恢复预览前暂存的类别embedding权重。
@@ -601,22 +606,22 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             "scheduler": scheduler.state_dict(),  # 保存学习率调度状态。
             "ema": ema.shadow,  # 保存最终DiT EMA权重。
             "ema_text": ema.shadow_text,  # 保存最终类别embedding EMA权重。
-            "epoch": epochs - 1,  # 记录最终epoch的0起始索引。
+            "epoch": epoch - 1,  # 记录最终epoch的0起始索引。
             "gstep": gstep,  # 记录训练累计优化步数。
-        }, ckpt_path)  # 将状态字典写入配置的最终checkpoint路径。
-        print(f"Final saved to {ckpt_path}, total time: {datetime.now() - start_time}")  # 输出最终文件路径和总训练耗时。
+        }, cfg.ckpt_path)  # 将状态字典写入配置的最终checkpoint路径。
+        print(f"Final saved to {cfg.ckpt_path}, total time: {datetime.now() - start_time}")  # 输出最终文件路径和总训练耗时。
 
     # ==================== 测试（带完整诊断） ====================
-    if test_model:  # 测试开关开启时运行checkpoint加载、诊断和图片生成。
+    if cfg.test_model:  # 测试开关开启时运行checkpoint加载、诊断和图片生成。
         print("=" * 60)  # 打印测试区块的上边界。
         print("测试模型 Starting...")  # 输出测试开始提示。
         print("=" * 60)  # 打印标题下方分隔线。
 
-        name_to_cls = {name: i for i, name in enumerate(class_names)}  # 建立类别名称到整数标签的反向查找表。
+        name_to_cls = {name: i for i, name in enumerate(cfg.class_names)}  # 建立类别名称到整数标签的反向查找表。
 
         # ---- 1. 加载 checkpoint ----
         print("\n[步骤1] 加载 checkpoint...")  # 标记加载步骤。
-        ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)  # 读取checkpoint并将张量映射到当前设备。
+        ckpt = torch.load("D:/Project/AI/Text2Image/epoch_199_tiny-imagenet_64x64color_dit_cfg.pth", map_location=device, weights_only=False)  # 读取checkpoint并将张量映射到当前设备。
         model.load_state_dict(ckpt["model"], strict=True)  # 严格载入模型权重，确保参数名称和形状匹配。
 
         te_state = ckpt["text_encoder"]  # 取出checkpoint中的类别embedding状态。
@@ -627,7 +632,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
         if old_rows != new_rows:  # checkpoint与当前编码器词表大小不一致时做兼容处理。
             print(f"  [兼容] 旧 checkpoint: {old_rows} 类 → 扩展为 {new_rows} 类")  # 显示旧、新embedding行数。
             te_state = expand_emb_state(te_state, new_rows)  # 复制已有行并为新增行创建均值初始化向量。
-            use_cfg = old_rows >= num_classes + 1  # 只有原checkpoint含独立无条件行时才认定已训练CFG。
+            use_cfg = old_rows >= cfg.num_classes + 1  # 只有原checkpoint含独立无条件行时才认定已训练CFG。
             if not use_cfg:  # 旧模型未见过无条件ID时不能有效使用CFG。
                 print(f"  [兼容] 旧模型未训练 CFG，将使用普通 DDIM")  # 输出回退到无CFG采样的说明。
         text_encoder.load_state_dict(te_state, strict=True)  # 将兼容后的类别embedding权重严格载入当前编码器。
@@ -668,8 +673,8 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             print(f"  embedding scale: {e_a.abs().mean().item():.6f}")  # 输出第一个类别embedding的平均绝对值尺度。
 
             torch.manual_seed(999)  # 固定诊断噪声输入，确保两个类别比较时输入相同。
-            x_test = torch.randn(1, 3, img_size, img_size, device=device)  # 生成一张随机噪声图作为模型输入。
-            t_test = torch.tensor([500], device=device)  # 选取扩散中间时间步500进行条件敏感度测试。
+            x_test = torch.randn(1, 3, cfg.img_size, cfg.img_size, device=device)  # 生成一张随机噪声图作为模型输入。
+            t_test = torch.tensor([cfg.test_step], device=device)  # 选取扩散中间时间步500进行条件敏感度测试。
             out_a = model(x_test, t_test, e_a)  # 用类别A条件预测噪声。
             out_b = model(x_test, t_test, e_b)  # 对同一噪声和时间步用类别B条件预测噪声。
 
@@ -688,7 +693,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             else:  # 条件差异达到阈值时打印其相对强度。
                 print(f"  条件生效程度: {out_diff / max(out_scale, 1e-8) * 100:.2f}%")  # 将相对差异转成百分数显示。
 
-            uncond_emb = text_encoder(torch.tensor([uncond_id], device=device, dtype=torch.long))  # 取得无条件ID对应的embedding供CFG采样使用。
+            uncond_emb = text_encoder(torch.tensor([cfg.uncond_id], device=device, dtype=torch.long))  # 取得无条件ID对应的embedding供CFG采样使用。
 
         # ---- 4. 不同种子验证随机性 ----
         print("\n[步骤4] 不同种子采样验证...")  # 标记随机种子影响测试。
@@ -700,11 +705,11 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 if use_cfg:  # checkpoint训练过无条件类别时启用CFG。
                     img = diffusion.ddim_sample_cfg(  # 使用条件和无条件噪声预测进行引导采样。
                         model, txt_emb_0, uncond_emb,  # 传入模型、类别0条件和无条件条件。
-                        shape=(1, 3, img_size, img_size), steps=100,  # 生成单张RGB图并执行100步反向扩散。
-                        guidance_scale=guidance_scale  # 应用配置的引导强度。
+                        shape=(1, 3, cfg.img_size, cfg.img_size), steps=100,  # 生成单张RGB图并执行100步反向扩散。
+                        guidance_scale=cfg.guidance_scale  # 应用配置的引导强度。
                     )
                 else:  # 旧checkpoint没有训练无条件标签时不使用CFG。
-                    img = diffusion.ddim_sample(model, txt_emb_0, shape=(1, 3, img_size, img_size), steps=100)  # 使用普通条件DDIM生成。
+                    img = diffusion.ddim_sample(model, txt_emb_0, shape=(1, 3, cfg.img_size, cfg.img_size), steps=100)  # 使用普通条件DDIM生成。
                 imgs_seed_test.append(img[0].permute(1, 2, 0).cpu().numpy())  # 去掉batch维并转为CPU上的HWC数组。
             diff_val = np.nanmean(np.abs(imgs_seed_test[0] - imgs_seed_test[1]))  # 计算两张结果的平均像素差，忽略NaN。
             print(f"  不同 seed 输出差异: {diff_val:.6f}")  # 输出随机初始噪声造成的结果差异。
@@ -714,7 +719,11 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
         # 5a. 同噪声 + 不同条件
         print("  --- 5a: 同噪声(1234) + 不同条件 ---")  # 标记比较同一初始噪声下类别条件影响的实验。
-        test_classes = [0, 2, 5, 9]  # 选择飞机、鸟、狗、卡车四个标签做对照。
+        test_classes = [1, 3, 8, 11]  # 选择飞机、鸟、狗、卡车四个标签做对照。
+        test_classes_names = [cfg.class_names[cls] for cls in test_classes]  # 获取对应类别名称。
+        print(f"  测试类别: {test_classes_names}")  # 打印选中的类别名称。
+        print(f"  测试类别ID: {test_classes}")  # 打印选中的类别ID。
+        
         fig1, axs1 = plt.subplots(1, len(test_classes), figsize=(3 * len(test_classes), 3))  # 按类别数创建一行子图。
         same_noise_imgs = []  # 保存同噪声条件下每个类别的生成结果用于差异计算。
         for idx, cls in enumerate(test_classes):  # 逐个处理选中的类别。
@@ -725,22 +734,22 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 if use_cfg:  # 对受过CFG训练的模型使用条件引导采样。
                     img = diffusion.ddim_sample_cfg(  # 执行CFG版DDIM反向扩散。
                         model, txt_emb, uncond_emb,  # 同时提供当前类别与无条件embedding。
-                        shape=(1, 3, img_size, img_size), steps=100,  # 生成单张指定尺寸图片并用100步去噪。
-                        guidance_scale=guidance_scale  # 使用全局引导尺度。
+                        shape=(1, 3, cfg.img_size, cfg.img_size), steps=100,  # 生成单张指定尺寸图片并用100步去噪。
+                        guidance_scale=cfg.guidance_scale  # 使用全局引导尺度。
                     )
                 else:  # 兼容未进行无条件训练的旧checkpoint。
-                    img = diffusion.ddim_sample(model, txt_emb, shape=(1, 3, img_size, img_size), steps=100)  # 使用普通条件DDIM采样。
+                    img = diffusion.ddim_sample(model, txt_emb, shape=(1, 3, cfg.img_size, cfg.img_size), steps=100)  # 使用普通条件DDIM采样。
                 img = (img.clamp(-1, 1) + 1) / 2  # 限定并转换像素范围到[0,1]以供显示。
                 img_np = img[0].permute(1, 2, 0).cpu().numpy()  # 取单张图、转HWC格式并搬到CPU。
                 same_noise_imgs.append(img_np)  # 保存数组以便计算不同条件间的平均差异。
                 print(f"    class_{cls}: mean={img_np.mean():.4f}, std={img_np.std():.4f}")  # 输出该图像像素均值和标准差。
 
             axs1[idx].imshow(img_np)  # 在当前类别对应的子图显示生成结果。
-            axs1[idx].set_title(f"same noise | class_{cls}")  # 标明共用初始噪声及类别编号。
+            axs1[idx].set_title(f"same noise | class_{cls} | {cfg.class_names[cls]}")  # 标明共用初始噪声及类别编号。
             axs1[idx].axis("off")  # 隐藏图像坐标轴。
 
         plt.tight_layout()  # 自动整理子图布局。
-        plt.savefig("test_same_noise_diff_cond.png", dpi=150, bbox_inches="tight")  # 保存同噪声、不同条件对比图。
+        plt.savefig(f"test_same_noise_diff_cond_{cfg.test_step}.png", dpi=300, bbox_inches="tight")  # 保存同噪声、不同条件对比图。
 
         # 计算同噪声下不同条件的差异
         if len(same_noise_imgs) >= 2:  # 至少有两张图时才可以比较类别条件差异。
@@ -763,29 +772,29 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 if use_cfg:  # checkpoint支持CFG时调用引导采样器。
                     img = diffusion.ddim_sample_cfg(  # 运行CFG条件DDIM生成。
                         model, txt_emb, uncond_emb,  # 提供模型、目标类别和无条件向量。
-                        shape=(1, 3, img_size, img_size), steps=100,  # 设定单张RGB图形状和反向步数。
-                        guidance_scale=guidance_scale  # 设置类别引导强度。
+                        shape=(1, 3, cfg.img_size, cfg.img_size), steps=100,  # 设定单张RGB图形状和反向步数。
+                        guidance_scale=cfg.guidance_scale  # 设置类别引导强度。
                     )
                 else:  # 对旧的非CFG checkpoint使用普通条件采样。
-                    img = diffusion.ddim_sample(model, txt_emb, shape=(1, 3, img_size, img_size), steps=100)  # 执行常规DDIM采样。
+                    img = diffusion.ddim_sample(model, txt_emb, shape=(1, 3, cfg.img_size, cfg.img_size), steps=100)  # 执行常规DDIM采样。
                 img = (img.clamp(-1, 1) + 1) / 2  # 将模型输出转换为用于显示的[0,1]像素。
                 img_np = img[0].permute(1, 2, 0).cpu().numpy()  # 转为Matplotlib要求的CPU端HWC数组。
                 diff_noise_imgs.append(img_np)  # 保存当前类别生成数组。
                 print(f"    class_{cls}: mean={img_np.mean():.4f}, std={img_np.std():.4f}")  # 输出图像统计值以辅助发现过平或异常输出。
 
             axs2[idx].imshow(img_np)  # 在子图中呈现当前样本。
-            axs2[idx].set_title(f"diff noise | class_{cls}")  # 标注本图使用独立初始噪声及类别号。
+            axs2[idx].set_title(f"diff noise | class_{cls} | {cfg.class_names[cls]}")  # 标注本图使用独立初始噪声及类别号。
             axs2[idx].axis("off")  # 隐藏坐标轴。
 
         plt.tight_layout()  # 调整图像和标题布局。
-        plt.savefig("test_diff_noise_diff_cond.png", dpi=150, bbox_inches="tight")  # 保存不同初始噪声条件下的类别结果。
-        print("  保存: test_same_noise_diff_cond.png / test_diff_noise_diff_cond.png")  # 列出两张诊断图的文件名。
+        plt.savefig(f"test_diff_noise_diff_cond_{cfg.test_step}.png", dpi=300, bbox_inches="tight")  # 保存不同初始噪声条件下的类别结果。
+        print(f"  保存: test_same_noise_diff_cond_{cfg.test_step}.png / test_diff_noise_diff_cond_{cfg.test_step}.png")  # 列出两张诊断图的文件名。
 
         plt.show()  # 在交互式环境中显示当前绘制的图像窗口。
 
         # ---- 6. 总结 ----
         print("\n" + "=" * 60)  # 输出诊断总结的上边界。
-        print("诊断总结")  # 打印结果小节标题。
+        print(f" 诊断总结_{cfg.test_step}")  # 打印结果小节标题。
         print("=" * 60)  # 输出诊断总结的下边界。
         if model_nan or text_nan or out_nan:  # 任意权重或预测含NaN都归为数值异常。
             print("结论: 模型权重/输出包含 NaN，训练发散。需要重新训练。")  # 提示检查数值稳定性并重新训练。

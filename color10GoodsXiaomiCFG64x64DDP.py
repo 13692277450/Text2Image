@@ -1,5 +1,6 @@
 import os  # 用于环境变量配置、目录创建和路径拼接。
-from glob import glob  # 查找Kaggle上次会话保存的轮次checkpoint。
+from glob import glob
+import threading  # 查找Kaggle上次会话保存的轮次checkpoint。
 os.environ["KMP_DUPLICATE_LIB_OK"] = "True"  # 允许同一进程加载多个 Intel OpenMP runtime；这是兼容性绕行设置。
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.net"
 from datasets import load_dataset
@@ -90,7 +91,7 @@ def ftp_upload(local_path="", remote_path="", host="104.168.125.34", user="ftpus
 
     with open(local_path, "rb") as f:
         ftp.storbinary(f"STOR {os.path.basename(remote_path)}", f,192, callback=ftp_callback)
-    print("\nPreview picture ftp uploaded.")
+    print(f"\nPreview picture ftp uploaded: {remote_path}")
     ftp.quit()
 
 # ---------------------- 内存占用检查 ----------------------
@@ -419,8 +420,9 @@ def collate_fn(batch):
     return images, labels
 # ====================== 主函数 ======================
 def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型诊断采样。
-    dist.init_process_group(backend="nccl")  # 由torchrun提供环境变量并初始化NCCL通信进程组。
     local_rank = int(os.environ["LOCAL_RANK"])  # 读取当前进程负责的本机GPU编号。
+    dist.init_process_group(backend="nccl", device_id=torch.device(f"cuda:{local_rank}"),  # 绑定当前进程到对应 GPU
+)  # 由torchrun提供环境变量并初始化NCCL通信进程组。
     torch.cuda.set_device(local_rank)  # 将当前进程绑定到专属GPU，避免进程争用同一设备。
     device = torch.device("cuda", local_rank)  # 构造当前rank使用的CUDA设备对象。
     
@@ -607,7 +609,16 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                         plt.tight_layout()
                         plt.savefig(os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"), dpi=150, bbox_inches="tight")
                         plt.close()
-                        ftp_upload(os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"), f"preview_epoch_{epoch}.png")
+                        # ftp_upload(os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"), f"preview_epoch_{epoch}.png")
+                        t = threading.Thread(
+                        target=ftp_upload,
+                        args=(
+                            os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"),
+                            f"/home/ftpuser/preview_epoch_{epoch}.png",
+                        ),
+                        daemon=True,
+                    )
+                    t.start()
                     model_core.load_state_dict(live_model_state)
                     text_encoder_core.load_state_dict(live_text_state)
                     model_core.train()
