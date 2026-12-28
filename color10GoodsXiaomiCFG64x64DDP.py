@@ -616,9 +616,9 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                             os.path.join(ckpt_dir, f"preview_epoch_{epoch}.png"),
                             f"/home/ftpuser/preview_epoch_{epoch}.png",
                         ),
-                        daemon=True,
+                        daemon=True, #如果 daemon=True，主程序退出时解释器不会等它；如果 daemon=False（默认），主程序会等它结束才退出
                     )
-                    t.start()
+                    t.start() #No need close.it is auto
                     model_core.load_state_dict(live_model_state)
                     text_encoder_core.load_state_dict(live_text_state)
                     model_core.train()

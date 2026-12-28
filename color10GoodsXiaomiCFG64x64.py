@@ -223,8 +223,8 @@ class DiTBlock(nn.Module):  # 组合条件调制、自注意力和前馈网络�
 # ---------------------- TinyDiT 主干 ----------------------
 class TinyDiT(nn.Module):  # 将图像切成patch并预测每个像素位置的扩散噪声。
     def __init__(self, img_size=cfg.img_size, patch_size=cfg.patch_size, img_ch=cfg.img_ch, dim=cfg.TinyDiTDim,  # 配置图像、patch和Transformer隐藏维度。
-                 depth=cfg.TinyDiTDepth, num_heads=cfg.TinyDiTNumHeads,  # 配置DiT块数和每块注意力头数。
-                 time_dim=cfg.TinyDiTTimeDim, text_dim=cfg.TinyDiTTextDim):  # 配置时间条件和类别条件的输入维度。
+                depth=cfg.TinyDiTDepth, num_heads=cfg.TinyDiTNumHeads,  # 配置DiT块数和每块注意力头数。
+                time_dim=cfg.TinyDiTTimeDim, text_dim=cfg.TinyDiTTextDim):  # 配置时间条件和类别条件的输入维度。
         super().__init__()  # 初始化模块基类并准备注册模型参数。
         assert img_size % patch_size == 0  # 要求图像边长可被patch边长整除。
         self.img_size = img_size  # 保存图像边长，forward中用于恢复图像尺寸。
@@ -418,7 +418,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
         device = "mps"
     else:
         device = "cpu"
-    torch.set_num_threads(4)  # 限制PyTorch CPU线程数，避免线程过度竞争。
+    # torch.set_num_threads(4)  # 限制PyTorch CPU线程数，避免线程过度竞争。
     print(f"使用设备Device: {device}")
     # ===== 加载 Tiny-ImageNet，筛选 10 类，每类最多 1000 张 =====
     print("加载 Tiny-ImageNet 数据集...")
