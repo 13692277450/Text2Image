@@ -47,7 +47,7 @@ class Config():
     transform_resize = 64
     num_classes = 200
     num_workers = 1          # 主进程加载，规避 Windows 多进程句柄问题
-    class_names = []
+    # class_names = []
     # ===================== 训练 =====================
     T = 1000
     batch_size = 128
@@ -62,11 +62,11 @@ class Config():
     # ===================== 模型 =====================
     patch_size = 4
     text_dim = 256
-    TinyDiTDim = 256
-    TinyDiTTextDim = 256
-    TinyDiTTimeDim = 256
-    TinyDiTDepth = 8
-    TinyDiTNumHeads = 8
+    TinyDiT_Dim = 256
+    TinyDiT_TextDim = 256
+    TinyDiT_TimeDim = 256
+    TinyDiT_Depth = 8
+    TinyDiT_NumHeads = 8
 
     # ===================== 采样 / 预览 =====================
     guidance_scale = 2.5
@@ -104,7 +104,7 @@ def dtcn(dt):  # 将时间戳、ISO字符串或datetime转换为中国标准时�
 # ---------------------- 打印表格 ----------------------
 
 def printTable(data, headers):
-    print(tabulate(data, headers=headers, tablefmt="simple"))
+    print(tabulate(data, headers=headers, tablefmt="grid"))
     print("-" * 30)  # 输出分隔线，便于查看连续日志。
 
 
@@ -222,9 +222,9 @@ class DiTBlock(nn.Module):  # 组合条件调制、自注意力和前馈网络�
 
 # ---------------------- TinyDiT 主干 ----------------------
 class TinyDiT(nn.Module):  # 将图像切成patch并预测每个像素位置的扩散噪声。
-    def __init__(self, img_size=cfg.img_size, patch_size=cfg.patch_size, img_ch=cfg.img_ch, dim=cfg.TinyDiTDim,  # 配置图像、patch和Transformer隐藏维度。
-                depth=cfg.TinyDiTDepth, num_heads=cfg.TinyDiTNumHeads,  # 配置DiT块数和每块注意力头数。
-                time_dim=cfg.TinyDiTTimeDim, text_dim=cfg.TinyDiTTextDim):  # 配置时间条件和类别条件的输入维度。
+    def __init__(self, img_size=cfg.img_size, patch_size=cfg.patch_size, img_ch=cfg.img_ch, dim=cfg.TinyDiT_Dim,  # 配置图像、patch和Transformer隐藏维度。
+                depth=cfg.TinyDiT_Depth, num_heads=cfg.TinyDiT_NumHeads,  # 配置DiT块数和每块注意力头数。
+                time_dim=cfg.TinyDiT_TimeDim, text_dim=cfg.TinyDiT_TextDim):  # 配置时间条件和类别条件的输入维度。
         super().__init__()  # 初始化模块基类并准备注册模型参数。
         assert img_size % patch_size == 0  # 要求图像边长可被patch边长整除。
         self.img_size = img_size  # 保存图像边长，forward中用于恢复图像尺寸。
@@ -454,11 +454,11 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
         img_size=cfg.img_size,  # 设置输入和输出图像边长。
         patch_size=cfg.patch_size,  # 设置patch切分尺寸。
         img_ch=cfg.img_ch,  # 设置RGB输入通道数。
-        dim=cfg.TinyDiTDim,  # 设置Transformer隐藏维度。
-        depth=cfg.TinyDiTDepth,  # 设置DiT块数。
-        num_heads=cfg.TinyDiTNumHeads,  # 设置每块的注意力头数。
-        time_dim=cfg.TinyDiTTimeDim,  # 设置扩散时间条件向量维度。
-        text_dim=cfg.TinyDiTTextDim,  # 设置类别条件向量维度。
+        dim=cfg.TinyDiT_Dim,  # 设置Transformer隐藏维度。
+        depth=cfg.TinyDiT_Depth,  # 设置DiT块数。
+        num_heads=cfg.TinyDiT_NumHeads,  # 设置每块的注意力头数。
+        time_dim=cfg.TinyDiT_TimeDim,  # 设置扩散时间条件向量维度。
+        text_dim=cfg.TinyDiT_TextDim,  # 设置类别条件向量维度。
     ).to(device)  # 将模型参数移动到所选计算设备。
     text_encoder = ToyTextEncoder(num_classes=cfg.num_classes + 1, embed_dim=cfg.text_dim).to(device)  # 建立10类加1个无条件ID的embedding表并放到设备上。
     diffusion = SimpleDiffusion(T=cfg.T, device=device)  # 创建与训练时间步数匹配的前向噪声表和反向采样器。
@@ -544,13 +544,11 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 total_loss += loss.item() * B  # 按样本数累计批次损失，便于计算样本加权平均值。
                 window_loss += loss.item() * B
                 window_samples += B
-                if (batch_idx + 1 ) % 1000 == 0:
+                if gstep % 500 == 0:  # 每500次参数更新输出一次训练状态。
+                    print("-" * 40 + "\n")  # 输出日志分隔线。
                     print(f"1000 Batch {batch_idx + 1}/{len(loader)}: avg_loss = {window_loss / window_samples:.6f}")
                     window_loss = 0.0
                     window_samples = 0
-
-                if gstep % 500 == 0:  # 每500次参数更新输出一次训练状态。
-                    print("-" * 40 + "\n")  # 输出日志分隔线。
                     print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "  # 输出当前累计步数和本批次损失。
                         f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch+1} / {cfg.epochs}")  # 接上输出当前学习率和epoch编号。
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")  # 输出当前时间和从训练开始累计的耗时。
