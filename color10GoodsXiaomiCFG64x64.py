@@ -35,13 +35,7 @@ class Config():
     resume_train = False      # False 表示随机初始化，不读旧状态
     CCP = False              # 保留开关，当前未使用
 
-    # ===================== 路径 =====================
-    ckpt_dir = "./"
-    os.makedirs(ckpt_dir, exist_ok=True)
-    saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"
-    ckpt_path = os.path.join(ckpt_dir, saved_model_name)
-    tblog_dir = os.path.join("./", "tb_logs")
-    os.makedirs(tblog_dir, exist_ok=True)
+    
     # ===================== 数据 =====================
     img_size = 64
     img_ch = 3
@@ -74,6 +68,15 @@ class Config():
     test_step = 2500
     class_names = [f"class_{i}" for i in range(num_classes)]
     preview_classes = list(range(0, num_classes, 20))
+    
+    # ===================== 路径 =====================
+    ckpt_dir = "./"
+    os.makedirs(ckpt_dir, exist_ok=True)
+    saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"
+    test_model_name = "epoch_99_tiny-imagenet_64x64color_dit_cfg.pth"
+    ckpt_path = os.path.join(ckpt_dir, saved_model_name)
+    tblog_dir = os.path.join("./", "tb_logs")
+    os.makedirs(tblog_dir, exist_ok=True)
     
 cfg = Config()
 
@@ -671,7 +674,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
         # ---- 1. 加载 checkpoint ----
         print("\n[步骤1] 加载 checkpoint...")  # 标记加载步骤。
-        ckpt = torch.load("D:/Project/AI/Text2Image/epoch_199_tiny-imagenet_64x64color_dit_cfg.pth", map_location=device, weights_only=False)  # 读取checkpoint并将张量映射到当前设备。
+        ckpt = torch.load(os.path.join(cfg.ckpt_dir, cfg.test_model_name), map_location=device, weights_only=False)  # 读取checkpoint并将张量映射到当前设备。
         model.load_state_dict(ckpt["model"], strict=True)  # 严格载入模型权重，确保参数名称和形状匹配。
 
         te_state = ckpt["text_encoder"]  # 取出checkpoint中的类别embedding状态。
