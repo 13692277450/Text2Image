@@ -22,15 +22,16 @@ from tqdm.auto import tqdm  # 显示训练轮次进度条。
 from tabulate import tabulate
 from torch.utils.tensorboard import SummaryWriter
 from PIL import Image
-
+from rich.console import Console
+from rich.table import Table
 # ===================== 全局配置（CIFAR-10） =====================
 torch.manual_seed(44)  # 固定 CPU 随机数种子，便于复现实验。
 torch.cuda.manual_seed_all(44)  # 固定所有 CUDA 设备的随机数种子。
 
 class Config():
     # ===================== 运行模式 =====================
-    train_model = True       # 执行训练循环
-    test_model = False       # 加载 checkpoint，跑诊断与采样
+    train_model =   False     # 执行训练循环
+    test_model =  True      # 加载 checkpoint，跑诊断与采样
     resume_train = False      # False 表示随机初始化，不读旧状态
     CCP = False              # 保留开关，当前未使用
 
@@ -75,6 +76,34 @@ class Config():
     preview_classes = list(range(0, num_classes, 20))
     
 cfg = Config()
+
+# ---------------------- 打印cfg表格 ----------------------
+
+def print_cfg_rich(cfg):
+    table = Table(title="Parameters Config", show_lines=True, style="green")
+    for i in range(1, 4):
+        table.add_column(f"Key", style="bold blue")
+        table.add_column(f"Value")
+
+    items = []
+    for k, v in vars(cfg.__class__).items():
+        if k.startswith("_") or callable(v):
+            continue
+        if k in ("ckpt_path", "tblog_dir", "class_names", "preview_classes"):
+            continue
+        if isinstance(v, (str, int, float, bool, type(None))):
+            items.append((k, v))
+
+    for i in range(0, len(items), 3):
+        chunk = items[i:i+3]
+        row = []
+        for k, v in chunk:
+            row.extend([k, str(v)])
+        while len(row) < 6:
+            row.append("")
+        table.add_row(*row)
+
+    Console().print(table)
 
 # ---------------------- 内存检查 ----------------------
 def mem_Check():  # 打印系统总内存和当前Python进程的内存占用。
@@ -407,7 +436,10 @@ def collate_fn(batch):
 # ====================== 主函数 ======================
 def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型诊断采样。
     writer = None
-    
+    print_cfg_rich(cfg) # 打印配置表格，方便查看参数。
+    pauseKey = input("按任意键继续，按 q 退出程序...")
+    if pauseKey == "q":
+        return
     log_dir = os.path.join(cfg.tblog_dir, "runs")
     os.makedirs(log_dir, exist_ok=True)
     writer = SummaryWriter(log_dir=log_dir)
