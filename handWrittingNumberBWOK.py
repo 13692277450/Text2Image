@@ -2,6 +2,7 @@
 import os                                                    # 导入操作系统模块，用于设置环境变量和路径操作
 os.environ["KMP_DUPLICATE_LIB_OK"] = "True"                  # 允许重复加载 OpenMP，避免 macOS/Linux 上崩溃
 
+import swanlab
 import torch                                                 # 导入 PyTorch 主库，提供张量和自动求导
 import torch.nn as nn                                        # 导入神经网络模块，包含各类层
 import torch.nn.functional as F                              # 导入函数式接口，如 mse_loss、pixel_shuffle
@@ -16,13 +17,13 @@ from datetime import datetime                                # 导入时间模�
 torch.manual_seed(44)                                        # 固定 CPU 随机种子，保证可复现
 torch.cuda.manual_seed_all(44)                               # 固定所有 GPU 的随机种子
 
-train_model = False                                          # 是否执行训练流程
-test_model = True                                            # 是否执行测试/推理流程
+train_model = True                                          # 是否执行训练流程
+test_model = False                                            # 是否执行测试/推理流程
 resume_train = False                                         # 是否从 checkpoint 继续训练
 
 ckpt_dir = "./"                                              # checkpoint 和预览图保存目录
 os.makedirs(ckpt_dir, exist_ok=True)                         # 如果目录不存在则创建
-saved_model_name = "epoch_199_txt2ImageMNISTKeep.pth"            # 默认模型文件名
+saved_model_name = "epoch_txt2FahionMNIST.pth"            # 默认模型文件名
 ckpt_path = os.path.join(ckpt_dir, saved_model_name)         # 拼接完整 checkpoint 路径
 
 img_size = 28                                                # 图像尺寸，MNIST 是 28×28
@@ -36,6 +37,20 @@ lr = 3e-4                                                    # Adam 初始学习
 warmup_ratio = 0.05                                          # 前 5% 的步数用于学习率 warmup
 ema_decay = 0.999                                            # EMA 指数移动平均衰减系数
 clip_norm = 1.0                                              # 梯度裁剪范数阈值
+
+# 初始化 SwanLab 项目
+swanlab.init(
+    # 设置项目名
+    project="my-awesome-project",
+    
+    # 设置超参数
+    config={
+        "learning_rate": 0.02,
+        "architecture": "CNN",
+        "dataset": "CIFAR-100",
+        "epochs": 10
+    }
+)
 
 # ---------------------- 层归一化 ----------------------
 class LayerNormNoAffine(nn.Module):                          # 定义无仿射参数的 LayerNorm
@@ -256,7 +271,10 @@ def main():                                                  # 主函数
         transforms.ToTensor(),                               # 转张量 [0,1]
         transforms.Normalize([0.5], [0.5]),                  # 归一化到 [-1,1]
     ])
-    dataset = datasets.MNIST(root="./data", train=True, download=True, transform=transform)  # 加载 MNIST
+    # dataset = datasets.MNIST(root="./data", train=True, download=True, transform=transform)  # 加载 MNIST
+    dataset = datasets.FashionMNIST(root="./data", train=True, download=True, transform=transform)
+    test_ds = datasets.FashionMNIST(root="./data", train=False, download=True, transform=transform)
+
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=0)  # 数据加载器
 
     model = TinyDiT(img_size=img_size, patch_size=patch_size, img_ch=img_ch, dim=128,
@@ -314,8 +332,11 @@ def main():                                                  # 主函数
 
                 total_loss += loss.item() * x.size(0)        # 累加 loss
 
-                if gstep % 1000 == 0:                        # 每 1000 步打印
-                    print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch}")
+                if gstep % 100 == 0:                        # 每 1000 步打印
+                    print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} LR: {scheduler.get_last_lr()[0]:.6f} epoch+1:{epoch+1}")
+                    print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")  # 输出当前时间和从训练开始累计的耗时。
+                    swanlab.log({"loss": loss.item(), "lr": scheduler.get_last_lr()[0], "epoch": epoch+1})  # 记录训练指标
+
 
             avg_loss = total_loss / len(dataset)             # 本轮平均 loss
             print(f"Epoch {epoch+1}/{epochs}, avg_loss = {avg_loss:.6f}")
@@ -361,6 +382,7 @@ def main():                                                  # 主函数
             "gstep": gstep,
         }, ckpt_path)
         print(f"Final saved to {ckpt_path}, total time: {datetime.now() - start_time}")
+        swanlab.finish()
 
     if test_model:                                           # 如果开启测试
         word_to_class = {                                    # 英文数字词到类别 ID 的映射
