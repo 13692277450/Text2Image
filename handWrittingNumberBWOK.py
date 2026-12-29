@@ -1,3 +1,14 @@
+##################################################################
+# Author: Mang Zhang (IvanCheung)
+# Date: 2026-12-01
+# Description: 从 MNIST 数据集加载商品类别，样本，进行文本到图像生成。
+# Version: 0.0.1
+# License: Apache License 2.0
+# Github: github.com/13692277450
+# Email: m13692277450@outlook.com
+# Mobile: +86-13692277450
+# Website: www.percyai.com, www.pavogroup.top
+#################################################################
 
 import os                                                    # 导入操作系统模块，用于设置环境变量和路径操作
 os.environ["KMP_DUPLICATE_LIB_OK"] = "True"                  # 允许重复加载 OpenMP，避免 macOS/Linux 上崩溃

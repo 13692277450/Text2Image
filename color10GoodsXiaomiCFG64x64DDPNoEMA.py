@@ -1,3 +1,15 @@
+##################################################################
+# Author: Mang Zhang (IvanCheung)
+# Date: 2026-12-01
+# Description: 从 MNIST 数据集加载商品类别，样本，进行文本到图像生成。
+# Version: 0.0.1
+# License: Apache License 2.0
+# Github: github.com/13692277450
+# Email: m13692277450@outlook.com
+# Mobile: +86-13692277450
+# Website: www.percyai.com, www.pavogroup.top
+#################################################################
+
 import os  # 用于环境变量配置、目录创建和路径拼接。
 from glob import glob  # 查找Kaggle上次会话保存的轮次checkpoint。
 os.environ["KMP_DUPLICATE_LIB_OK"] = "True"  # 允许同一进程加载多个 Intel OpenMP runtime；这是兼容性绕行设置。
