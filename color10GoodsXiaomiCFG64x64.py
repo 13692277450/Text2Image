@@ -552,7 +552,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
     pauseKey = input("按任意键继续，按 q 退出程序...")
     if pauseKey == "q":
         return
-    log_dir = os.path.join(cfg.tblog_dir, "runs")
+    log_dir = os.path.join(cfg.tblog_dir, "tb_logs")
     os.makedirs(log_dir, exist_ok=True)
     writer = SummaryWriter(log_dir=log_dir)
 

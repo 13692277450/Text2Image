@@ -12,6 +12,8 @@
 
 from glob import glob
 import os
+
+import swanlab
 os.environ["KMP_DUPLICATE_LIB_OK"] = "True"
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.net"
 from datasets import load_dataset, Dataset
@@ -86,7 +88,21 @@ class Config():
     os.makedirs(tblog_dir, exist_ok=True)
 
 cfg = Config()
+# ---------------------- Swanlab 配置项目 ----------------------
 
+# 初始化 SwanLab 项目
+swanlab.init(
+    # 设置项目名
+    project="Text2Image-Color10GoodsXiaomiCFG64x64",
+    
+    # 设置超参数
+    config={
+        "learning_rate": cfg.lr,
+        "architecture": "ViT",
+        "dataset": "FinshionMNIST",
+        "epochs": cfg.epochs,
+    }
+)
 # ---------------------- 打印cfg表格 ----------------------
 def print_cfg_rich(cfg):
     table = Table(title="Parameters Config", show_lines=True, style="green")
@@ -140,6 +156,79 @@ def dtcn(dt):
 def printTable(data, headers):
     print(tabulate(data, headers=headers, tablefmt="grid"))
     print("-" * 30)
+
+# ---------------------- 系统统计 ----------------------
+
+try:
+    import pynvml
+    pynvml.nvmlInit()
+    HAS_NVML = True
+except Exception:
+    HAS_NVML = False
+
+device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+stats = {}
+        
+def get_device_stats(device=None):
+    """
+    返回当前设备的显存/内存占用指标，兼容 cuda / mps / cpu。
+    """
+    dtype = str(device)
+    assert device is not None
+    if device.type == "cuda": # type: ignore
+        idx = device.index if device.index is not None else torch.cuda.current_device() # type: ignore
+        stats.update({
+            "mem/device_type": "cuda",
+            "mem/cuda_alloc_gb": torch.cuda.memory_allocated(idx) / 1024**3,
+            "mem/cuda_reserved_gb": torch.cuda.memory_reserved(idx) / 1024**3,
+            "mem/cuda_max_alloc_gb": torch.cuda.max_memory_allocated(idx) / 1024**3,
+            "mem/cuda_max_reserved_gb": torch.cuda.max_memory_reserved(idx) / 1024**3,
+        })
+        if HAS_NVML:
+            try:
+                handle = pynvml.nvmlDeviceGetHandleByIndex(idx) # type: ignore
+                mem = pynvml.nvmlDeviceGetMemoryInfo(handle) # pyright: ignore[reportPossiblyUnboundVariable]
+                util = pynvml.nvmlDeviceGetUtilizationRates(handle) # pyright: ignore[reportPossiblyUnboundVariable]
+                stats.update({
+                    "gpu/util_percent": util.gpu,
+                    "gpu/mem_util_percent": util.memory,
+                    "gpu/total_mem_gb": mem.total / 1024**3, # type: ignore
+                    "gpu/used_mem_gb": mem.used / 1024**3, # type: ignore
+                })
+            except Exception:
+                pass
+
+    elif device.type == "mps":
+        # MPS 与 CPU 共享统一内存，只有 current_allocated / driver_allocated
+        stats.update({
+            "mem/device_type": "mps",
+            "mem/mps_alloc_gb": torch.mps.current_allocated_memory() / 1024**3,
+            "mem/mps_driver_alloc_gb": torch.mps.driver_allocated_memory() / 1024**3,
+        })
+        # 可选：清空 MPS 缓存
+        # torch.mps.empty_cache()
+
+    else:  # cpu
+        stats.update({
+            # "mem/device_type": "cpu",
+        })
+
+    return stats
+
+def get_system_stats(device=None):
+    """CPU、系统内存、进程内存，三种设备通用"""
+    vm = psutil.virtual_memory()
+    proc = psutil.Process(os.getpid())
+    stats = {
+        "sys/cpu_percent": psutil.cpu_percent(interval=None),
+        "sys/ram_used_percent": vm.percent,
+        "sys/ram_used_gb": (vm.total - vm.available) / 1024**3,
+        "sys/ram_avail_gb": vm.available / 1024**3,
+        "sys/proc_rss_gb": proc.memory_info().rss / 1024**3,
+        "sys/proc_cpu_percent": proc.cpu_percent(interval=None),
+    }
+    stats.update(get_device_stats(device))
+    return stats
 
 # ---------------------- 图像预处理 ----------------------
 transform = transforms.Compose([
@@ -409,7 +498,7 @@ def main():
     pauseKey = input("按任意键继续，按 q 退出程序...")
     if pauseKey == "q":
         return
-    log_dir = os.path.join(cfg.tblog_dir, "runs")
+    log_dir = os.path.join(cfg.tblog_dir, "tb_logs")
     os.makedirs(log_dir, exist_ok=True)
     writer = SummaryWriter(log_dir=log_dir)
 
@@ -534,22 +623,33 @@ def main():
                 window_loss += loss.item() * B
                 window_samples += B
 
-                if gstep % 500 == 0:
+                if gstep % 200 == 0:
                     print("-" * 40 + "\n")
-                    print(f"1000 Batch {batch_idx + 1}/{len(loader)}: avg_loss = {window_loss / window_samples:.6f}")
+                    print(f"200 Batch {batch_idx + 1}/{len(loader)}: gstep 200 avg_loss = {window_loss / window_samples:.6f}")
                     window_loss = 0.0
                     window_samples = 0
                     print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "
-                          f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch+1} / {cfg.epochs}")
+                        f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch+1} / {cfg.epochs}")
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")
                     print("*" * 40 + "\n")
+                    if writer is not None:
+                                    writer.add_scalar("train/window_avg_loss", window_loss / window_samples, epoch + 1)
+                                    writer.add_scalar("train/gstep_loss", loss.item(), gstep)
+                                    writer.add_scalar("train/gstep_lr", scheduler.get_last_lr()[0], gstep)
 
             avg_loss = total_loss / len(dataset)
             print(f"Epoch {epoch+1} / {cfg.epochs}, avg_loss = {avg_loss:.6f}")
+            stats = get_system_stats(device)
             if writer is not None:
-                writer.add_scalar("train/avg_loss", avg_loss, epoch + 1)
+                writer.add_scalar("train/epoch_avg_loss", avg_loss, epoch + 1)
                 writer.add_scalar("train/loss_epoch", avg_loss, epoch + 1)
-                writer.add_scalar("train/lr", scheduler.get_last_lr()[0], gstep)
+                writer.add_scalar("train/epoch_lr", scheduler.get_last_lr()[0], gstep)
+            swanlab.log({
+                    "train/avg_loss": avg_loss,
+                    "train/lr": scheduler.get_last_lr()[0],
+                    "train/total_grad_norm": total_norm.item(),   # 返回的是 Tensor    # type: ignore
+                    **stats, # type: ignore
+                }, step=gstep)
 
             if (epoch + 1) % 50 == 0:
                 torch.save({
