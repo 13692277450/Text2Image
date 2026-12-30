@@ -52,7 +52,7 @@ class Config():
     img_size = 64
     img_ch = 3
     transform_resize = 64
-    num_classes = 200
+    num_classes = 201
     num_workers = 1
 
     # ===================== 训练 =====================
@@ -81,9 +81,9 @@ class Config():
     # ===================== 路径 =====================
     ckpt_dir = "./"
     os.makedirs(ckpt_dir, exist_ok=True)
-    saved_model_name = "tiny-imagenet_64x64color_dit_nocfg.pth"
-    test_model_name = "epoch_99_tiny-imagenet_64x64color_dit_cfg.pth"
-    ckpt_path = os.path.join(ckpt_dir, saved_model_name)
+    train_saved_model_name = "tiny-imagenet_64x64color_dit_nocfg.pth"
+    test_model_name = "epoch_199_tiny-imagenet_64x64color_dit_cfg.pth"
+    ckpt_path = os.path.join(ckpt_dir, train_saved_model_name)
     tblog_dir = os.path.join("./", "tb_logs")
     os.makedirs(tblog_dir, exist_ok=True)
 
@@ -108,7 +108,7 @@ def print_cfg_rich(cfg):
     table = Table(title="Parameters Config", show_lines=True, style="green")
     for i in range(1, 4):
         table.add_column("Key", style="bold blue")
-        table.add_column("Value")
+        table.add_column("Value", style="#C9C60D")
 
     items = []
     for k, v in vars(cfg.__class__).items():
@@ -573,13 +573,13 @@ def main():
 
         if cfg.resume_train:
             print("恢复训练模型 Starting...")
-            checkpoint_files = glob(os.path.join("", f"epoch_*_{cfg.saved_model_name}"))
+            checkpoint_files = glob(os.path.join("", f"epoch_*_{cfg.train_saved_model_name}"))
             if checkpoint_files:
                 resume_path = max(checkpoint_files, key=lambda path: int(os.path.basename(path).split("_")[1]))
             else:
-                resume_path = cfg.saved_model_name
+                resume_path = cfg.train_saved_model_name
             if not os.path.exists(resume_path):
-                raise FileNotFoundError(f"No checkpoint found to resume from in {cfg.saved_model_name}")
+                raise FileNotFoundError(f"No checkpoint found to resume from in {cfg.train_saved_model_name}")
             ckpt = torch.load(resume_path, map_location=device, weights_only=False)
             model.load_state_dict(ckpt["model"], strict=True)
             text_encoder.load_state_dict(ckpt["text_encoder"], strict=True)
@@ -661,7 +661,7 @@ def main():
                     "ema_text": ema.shadow_text,
                     "epoch": epoch,
                     "gstep": gstep,
-                }, os.path.join(cfg.ckpt_dir, f"epoch_{epoch}_{cfg.saved_model_name}"))
+                }, os.path.join(cfg.ckpt_dir, f"epoch_{epoch}_{cfg.train_saved_model_name}"))
                 print(f"Saved checkpoint at epoch {epoch}\n")
 
             if (epoch + 1) % 5 == 0:

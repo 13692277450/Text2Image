@@ -36,8 +36,8 @@ class Config():
     # ===================== 路径 =====================
     ckpt_dir = "./"
     os.makedirs(ckpt_dir, exist_ok=True)
-    saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"
-    ckpt_path = os.path.join(ckpt_dir, saved_model_name)
+    train_saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"
+    ckpt_path = os.path.join(ckpt_dir, train_saved_model_name)
 
     # ===================== 数据 =====================
     img_size = 64
@@ -479,13 +479,13 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
         if cfg.resume_train:  # 续训开关开启时，从checkpoint恢复模型和优化状态。
             print("恢复训练模型 Starting...")  # 输出正在恢复训练的提示。
-            checkpoint_files = glob(os.path.join("", f"epoch_*_{cfg.saved_model_name}"))  # 搜索所有轮次保存的checkpoint。
+            checkpoint_files = glob(os.path.join("", f"epoch_*_{cfg.train_saved_model_name}"))  # 搜索所有轮次保存的checkpoint。
             if checkpoint_files:  # 有轮次checkpoint时选择epoch编号最大的文件。
                 resume_path = max(checkpoint_files, key=lambda path: int(os.path.basename(path).split("_")[1]))
             else:  # 没有轮次checkpoint时尝试读取训练完成后的最终文件。
-                resume_path = cfg.saved_model_name
+                resume_path = cfg.train_saved_model_name
             if not os.path.exists(resume_path):  # 两种checkpoint都没有时明确报错，避免静默从头训练。
-                raise FileNotFoundError(f"No checkpoint found to resume from in {cfg.saved_model_name}")
+                raise FileNotFoundError(f"No checkpoint found to resume from in {cfg.train_saved_model_name}")
             ckpt = torch.load(resume_path, map_location=device, weights_only=False)  # 将checkpoint读取到当前GPU。
             # ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)  # 将checkpoint读取到当前设备。
             model.load_state_dict(ckpt["model"], strict=True)  # 严格恢复DiT所有参数，结构不匹配时抛出异常。
@@ -564,7 +564,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                     "ema_text": ema.shadow_text,  # 保存类别embedding的平滑权重副本。
                     "epoch": epoch,  # 保存从0开始编号的当前epoch。
                     "gstep": gstep,  # 保存累计优化更新步数。
-                }, os.path.join(cfg.ckpt_dir, f"epoch_{epoch}_{cfg.saved_model_name}"))  # 生成带epoch编号的checkpoint路径并写入。
+                }, os.path.join(cfg.ckpt_dir, f"epoch_{epoch}_{cfg.train_saved_model_name}"))  # 生成带epoch编号的checkpoint路径并写入。
                 print(f"Saved checkpoint at epoch {epoch}\n")  # 报告checkpoint保存完成。
             if (epoch + 1) % 5 == 0:  # 每5轮保存checkpoint并生成固定噪声种子的类别预览。
                 mem_Check()

@@ -34,8 +34,8 @@ resume_train = False                                         # 是否从 checkpo
 
 ckpt_dir = "./"                                              # checkpoint 和预览图保存目录
 os.makedirs(ckpt_dir, exist_ok=True)                         # 如果目录不存在则创建
-saved_model_name = "epoch_txt2FahionMNIST.pth"            # 默认模型文件名
-ckpt_path = os.path.join(ckpt_dir, saved_model_name)         # 拼接完整 checkpoint 路径
+train_saved_model_name = "epoch_txt2FahionMNIST.pth"            # 默认模型文件名
+ckpt_path = os.path.join(ckpt_dir, train_saved_model_name)         # 拼接完整 checkpoint 路径
 
 img_size = 28                                                # 图像尺寸，MNIST 是 28×28
 img_ch = 1                                                   # 图像通道数，MNIST 是单通道灰度图
@@ -366,7 +366,7 @@ def main():                                                  # 主函数
                     "ema": ema.shadow,
                     "epoch": epoch,
                     "gstep": gstep,
-                }, os.path.join(ckpt_dir, f"epoch_{epoch}_{saved_model_name}"))
+                }, os.path.join(ckpt_dir, f"epoch_{epoch}_{train_saved_model_name}"))
                 print(f"Saved checkpoint at epoch {epoch}")
 
                 ema.apply()                                  # 应用 EMA 权重
@@ -463,10 +463,10 @@ main()                                                       # 直接调用主�
 # ckpt_dir = "./"
 
 # os.makedirs(ckpt_dir, exist_ok=True)
-# # saved_model_name = "txt2ImageMNIST.pth"
-# saved_model_name = "epoch_199_txt2ImageMNIST.pth"
+# # train_saved_model_name = "txt2ImageMNIST.pth"
+# train_saved_model_name = "epoch_199_txt2ImageMNIST.pth"
 
-# ckpt_path = os.path.join(ckpt_dir, saved_model_name)
+# ckpt_path = os.path.join(ckpt_dir, train_saved_model_name)
 
 # img_size = 28
 # img_ch = 1
@@ -773,7 +773,7 @@ main()                                                       # 直接调用主�
 #                     "ema": ema.shadow,
 #                     "epoch": epoch,
 #                     "gstep": gstep,
-#                 }, os.path.join(ckpt_dir, f"epoch_{epoch}_{saved_model_name}"))
+#                 }, os.path.join(ckpt_dir, f"epoch_{epoch}_{train_saved_model_name}"))
 #                 print(f"Saved checkpoint at epoch {epoch}")
 
 #                 # 生成 0~9 预览

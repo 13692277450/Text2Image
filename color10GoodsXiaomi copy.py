@@ -40,9 +40,9 @@ resume_train = False
 CCP = False
 ckpt_dir = "./"
 os.makedirs(ckpt_dir, exist_ok=True)
-# saved_model_name = "color_dit_cfg.pth"
-saved_model_name = "color_dit_cfg.pth"
-ckpt_path = os.path.join(ckpt_dir, saved_model_name)
+# train_saved_model_name = "color_dit_cfg.pth"
+train_saved_model_name = "color_dit_cfg.pth"
+ckpt_path = os.path.join(ckpt_dir, train_saved_model_name)
 
 # 模型配置（64x64 图片 resize 到 32x32 以加速训练）
 img_size = 64
@@ -544,7 +544,7 @@ def main():
                     "ema_text": ema.shadow_text,
                     "epoch": epoch,
                     "gstep": gstep,
-                }, os.path.join(ckpt_dir, f"epoch_{epoch}_{saved_model_name}"))
+                }, os.path.join(ckpt_dir, f"epoch_{epoch}_{train_saved_model_name}"))
                 print(f"Saved checkpoint at epoch {epoch}\n")
 
                 ema.apply()

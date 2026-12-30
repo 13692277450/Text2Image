@@ -17,7 +17,7 @@ KMP_DUPLICATE_LIB_OK=True
 train_model = False
 test_model = False
 resume_train = True
-saved_model_name = "txt2ImageMNIST_ckpt.pth"
+train_saved_model_name = "txt2ImageMNIST_ckpt.pth"
 
 # ---------------------- 0.2 层归一化层 ----------------------
 
@@ -304,8 +304,8 @@ def main():                                     # 主函数，组织训练和采
                         "scheduler": scheduler.state_dict(),        # 如果有 scheduler
                         "epoch": epoch,                             # 当前 epoch
                         "gstep": gstep,                 # 当前步数
-                    }, f"epoch_{epoch}_{saved_model_name}")
-                    print(f"Model saved : epoch_{epoch}_{saved_model_name}")
+                    }, f"epoch_{epoch}_{train_saved_model_name}")
+                    print(f"Model saved : epoch_{epoch}_{train_saved_model_name}")
             avg_loss = total_loss / len(dataset)
             print(f"Epoch: {epoch+1}/{epochs}  loss={avg_loss:.6f}")
         torch.save({
@@ -315,8 +315,8 @@ def main():                                     # 主函数，组织训练和采
             "scheduler": scheduler.state_dict(),        # 如果有 scheduler
             "epoch": epoch,                             # 当前 epoch # type: ignore
             "gstep": gstep,                 # 当前步数
-        }, saved_model_name)
-        print(f"Model saved : {saved_model_name}")
+        }, train_saved_model_name)
+        print(f"Model saved : {train_saved_model_name}")
     #-----------------------------------------------------------------------------------------------------------------------------------
     if resume_train:
         load_weights = torch.load("/kaggle/working/epoch_299_txt2ImageMNIST_ckpt.pth", map_location=device, weights_only= False)
@@ -365,8 +365,8 @@ def main():                                     # 主函数，组织训练和采
                         "scheduler": scheduler.state_dict(),        # 如果有 scheduler
                         "epoch": epoch,                             # 当前 epoch
                         "gstep": gstep,                 # 当前步数
-                    }, f"epoch_{epoch}_{saved_model_name}")
-                    print(f"Model saved : epoch_{epoch}_{saved_model_name}")
+                    }, f"epoch_{epoch}_{train_saved_model_name}")
+                    print(f"Model saved : epoch_{epoch}_{train_saved_model_name}")
             avg_loss = total_loss / len(dataset)
             print(f"Epoch: {epoch+1}/{epochs}  loss={avg_loss:.6f}")
         torch.save({
@@ -376,8 +376,8 @@ def main():                                     # 主函数，组织训练和采
             "scheduler": scheduler.state_dict(),        # 如果有 scheduler
             "epoch": epoch,                             # 当前 epoch
             "gstep": gstep,                 # 当前步数
-        }, saved_model_name)
-        print(f"Model saved : {saved_model_name}")
+        }, train_saved_model_name)
+        print(f"Model saved : {train_saved_model_name}")
 
     #------------------------------------------------------------------------------------------------------------------------------------
     if test_model:

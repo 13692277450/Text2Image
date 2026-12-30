@@ -39,8 +39,8 @@ resume_train = False  # False 表示从随机初始化开始，不读取已有�
 CCP = False  # 当前脚本未使用的配置开关，保留原值和原代码结构。
 ckpt_dir = "./"  # checkpoint 和预览图的输出目录为当前工作目录。
 os.makedirs(ckpt_dir, exist_ok=True)  # 若输出目录不存在则创建，已存在时不报错。
-saved_model_name = "cifar10_color_dit_cfg.pth"  # CIFAR-10 CFG 模型最终 checkpoint 文件名。
-ckpt_path = os.path.join(ckpt_dir, saved_model_name)  # 拼出最终 checkpoint 的完整路径。
+train_saved_model_name = "cifar10_color_dit_cfg.pth"  # CIFAR-10 CFG 模型最终 checkpoint 文件名。
+ckpt_path = os.path.join(ckpt_dir, train_saved_model_name)  # 拼出最终 checkpoint 的完整路径。
 
 # 32x32 彩色图像配置（与现有 checkpoint 架构兼容）
 img_size = 32  # CIFAR-10 图像边长；数据集原图就是 32×32。
@@ -502,7 +502,7 @@ def main():  # 根据开关执行CIFAR-10训练、checkpoint保存或模型诊�
                     "ema_text": ema.shadow_text,  # 保存类别embedding的平滑权重副本。
                     "epoch": epoch,  # 保存从0开始编号的当前epoch。
                     "gstep": gstep,  # 保存累计优化更新步数。
-                }, os.path.join(ckpt_dir, f"epoch_{epoch}_{saved_model_name}"))  # 生成带epoch编号的checkpoint路径并写入。
+                }, os.path.join(ckpt_dir, f"epoch_{epoch}_{train_saved_model_name}"))  # 生成带epoch编号的checkpoint路径并写入。
                 print(f"Saved checkpoint at epoch {epoch}\n")  # 报告checkpoint保存完成。
 
                 live_model_state = {k: v.detach().clone() for k, v in model.state_dict().items()}  # 暂存未平滑的训练模型权重。

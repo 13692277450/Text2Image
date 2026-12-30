@@ -45,8 +45,8 @@ resume_train = False  # False 表示从随机初始化开始，不读取已有�
 CCP = False  # 当前脚本未使用的配置开关，保留原值和原代码结构。
 ckpt_dir = "./"  # checkpoint 和预览图的输出目录为当前工作目录。
 os.makedirs(ckpt_dir, exist_ok=True)  # 若输出目录不存在则创建，已存在时不报错。
-saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"  # Tiny-ImageNet 模型最终 checkpoint 文件名。
-ckpt_path = os.path.join(ckpt_dir, saved_model_name)  # 拼出最终 checkpoint 的完整路径。
+train_saved_model_name = "tiny-imagenet_64x64color_dit_cfg.pth"  # Tiny-ImageNet 模型最终 checkpoint 文件名。
+ckpt_path = os.path.join(ckpt_dir, train_saved_model_name)  # 拼出最终 checkpoint 的完整路径。
 resume_ckpt_path = "/kaggle/input/datasets/mangzhang/tiny-image-checkpoint99pth/epoch_99_tiny-imagenet_64x64color_dit_cfg.pth"
 
 # 64x64 彩色图像配置（与现有 checkpoint 架构兼容）
@@ -564,7 +564,7 @@ def main():
                         "scheduler": scheduler.state_dict(),
                         "epoch": epoch,
                         "gstep": gstep,
-                    }, os.path.join(ckpt_dir, f"epoch_{epoch}_{saved_model_name}"))
+                    }, os.path.join(ckpt_dir, f"epoch_{epoch}_{train_saved_model_name}"))
                     print(f"Saved checkpoint at epoch {epoch}\n")
 
                 if is_main:
