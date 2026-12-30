@@ -52,7 +52,7 @@ clip_norm = 1.0                                              # 梯度裁剪范�
 # 初始化 SwanLab 项目
 swanlab.init(
     # 设置项目名
-    project="my-awesome-project",
+    project="Text2Image-HandWrittingNumberBWOK",
     
     # 设置超参数
     config={

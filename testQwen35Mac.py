@@ -1,12 +1,19 @@
 import requests
 import json
+from opik import track
 
-BASE_URL = "http://192.168.1.35:8080/v1/chat/completions"
+client = track(project_name="testQwen35Mac")
+# BASE_URL = "http://192.168.1.5:11434/api/chat/"
+BASE_URL = "http://192.168.1.5:11434/v1/chat/completions"
+# 
+import requests
+import json
+from opik import track
 
-
+@track(project_name="testQwen35Mac")
 def chat_stream(messages):
     payload = {
-        "model": "mlx-community/Qwen3.5-9B-MLX-4bit",
+        "model": "qwen2.5-coder:7b",
         "max_tokens": 1024,
         "stream": True,
         "messages": messages,
@@ -14,46 +21,38 @@ def chat_stream(messages):
     }
     resp = requests.post(BASE_URL, json=payload, timeout=180, stream=True)
     resp.raise_for_status()
+    # 强制按 utf-8 解码，避免 iter_lines 乱码
+    resp.encoding = "utf-8"
 
     answer_buf = ""
-    # 按行迭代 SSE 事件，避免手动 split("\n") 跨 chunk 截断
-    for line in resp.iter_lines(decode_unicode=True):
-        if not line:
+    for raw_line in resp.iter_lines(decode_unicode=False):
+        if not raw_line:
             continue
-        line = line.strip()
+        line = raw_line.decode("utf-8", errors="ignore").strip()
         if line == "data: [DONE]":
-            print()
-            return answer_buf
-        if not line.startswith("data: "): # type: ignore
+            break
+        if not line.startswith("data: "):
             continue
         try:
             data = json.loads(line[6:])
         except json.JSONDecodeError:
             continue
 
-        choices = data.get("choices")
+        choices = data.get("choices") or []
         if not choices:
             continue
         delta = choices[0].get("delta", {})
-
-        # 正式回答内容
         content = delta.get("content")
         if content:
             answer_buf += content
             print(content, end="", flush=True)
 
-        # 如果后端仍返回 reasoning（thinking 未完全关闭），可选择不显示
-        # reasoning = delta.get("reasoning")
-        # if reasoning:
-        #     print(reasoning, end="", flush=True)
-
     print()
     return answer_buf
 
-
 def main():
     messages = [
-        {"role": "system", "content": "你是一个乐于助人的中文助手。"}
+        {"role": "system", "content": "你是一个乐于助人的助手。"}
     ]
     print("持续对话已启动，输入 exit 退出\n")
     while True:
@@ -76,3 +75,4 @@ if __name__ == "__main__":
         print("\n已退出。")
     except Exception as e:
         print(f"\n❌ 异常：{type(e).__name__}: {e}")
+        

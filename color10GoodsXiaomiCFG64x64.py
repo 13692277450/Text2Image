@@ -11,7 +11,9 @@
 #################################################################
 
 from glob import glob
-import os  # 用于环境变量配置、目录创建和路径拼接。111111111111111111111
+import os
+
+import swanlab  # 用于环境变量配置、目录创建和路径拼接。111111111111111111111
 os.environ["KMP_DUPLICATE_LIB_OK"] = "True"  # 允许同一进程加载多个 Intel OpenMP runtime；这是兼容性绕行设置。
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.net"
 # os.environ["HF_HUB_OFFLINE"] = "1"
@@ -36,14 +38,19 @@ from torch.utils.tensorboard import SummaryWriter
 from PIL import Image
 from rich.console import Console
 from rich.table import Table
+import platform
+
 # ===================== 全局配置（CIFAR-10） =====================
 torch.manual_seed(44)  # 固定 CPU 随机数种子，便于复现实验。
 torch.cuda.manual_seed_all(44)  # 固定所有 CUDA 设备的随机数种子。
+from opik import Opik
+
+client = Opik(project_name="color10GoodsXiaomiCFG64x64")
 
 class Config():
     # ===================== 运行模式 =====================
-    train_model =   False     # 执行训练循环
-    test_model =  True      # 加载 checkpoint，跑诊断与采样
+    train_model =   True     # 执行训练循环
+    test_model =    False     # 加载 checkpoint，跑诊断与采样
     resume_train = False      # False 表示随机初始化，不读旧状态
     CCP = False              # 保留开关，当前未使用
 
@@ -92,6 +99,23 @@ class Config():
     
 cfg = Config()
 
+# ---------------------- Swanlab 配置项目 ----------------------
+
+# 初始化 SwanLab 项目
+swanlab.init(
+    # 设置项目名
+    project="Text2Image-Color10GoodsXiaomiCFG64x64",
+    
+    # 设置超参数
+    config={
+        "learning_rate": cfg.lr,
+        "architecture": "ViT",
+        "dataset": "FinshionMNIST",
+        "epochs": cfg.epochs,
+    }
+)
+
+
 # ---------------------- 打印cfg表格 ----------------------
 
 def print_cfg_rich(cfg):
@@ -132,10 +156,83 @@ def mem_Check():  # 打印系统总内存和当前Python进程的内存占用。
     print(f"\n当前进程 RSS: {rss_gb:.3f} GB")  # 打印进程自身实际驻留内存。
     print(" = " * 30)  # 输出分隔线，便于查看连续日志。
 
+# ---------------------- 系统统计 ----------------------
 
-CN_TZ = ZoneInfo("Asia/Shanghai")  # 定义中国标准时间时区对象。
+try:
+    import pynvml
+    pynvml.nvmlInit()
+    HAS_NVML = True
+except Exception:
+    HAS_NVML = False
+
+device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+stats = {}
+        
+def get_device_stats(device=None):
+    """
+    返回当前设备的显存/内存占用指标，兼容 cuda / mps / cpu。
+    """
+    dtype = str(device)
+    assert device is not None
+    if device.type == "cuda": # type: ignore
+        idx = device.index if device.index is not None else torch.cuda.current_device() # type: ignore
+        stats.update({
+            "mem/device_type": "cuda",
+            "mem/cuda_alloc_gb": torch.cuda.memory_allocated(idx) / 1024**3,
+            "mem/cuda_reserved_gb": torch.cuda.memory_reserved(idx) / 1024**3,
+            "mem/cuda_max_alloc_gb": torch.cuda.max_memory_allocated(idx) / 1024**3,
+            "mem/cuda_max_reserved_gb": torch.cuda.max_memory_reserved(idx) / 1024**3,
+        })
+        if HAS_NVML:
+            try:
+                handle = pynvml.nvmlDeviceGetHandleByIndex(idx) # type: ignore
+                mem = pynvml.nvmlDeviceGetMemoryInfo(handle) # pyright: ignore[reportPossiblyUnboundVariable]
+                util = pynvml.nvmlDeviceGetUtilizationRates(handle) # pyright: ignore[reportPossiblyUnboundVariable]
+                stats.update({
+                    "gpu/util_percent": util.gpu,
+                    "gpu/mem_util_percent": util.memory,
+                    "gpu/total_mem_gb": mem.total / 1024**3, # type: ignore
+                    "gpu/used_mem_gb": mem.used / 1024**3, # type: ignore
+                })
+            except Exception:
+                pass
+
+    elif device.type == "mps":
+        # MPS 与 CPU 共享统一内存，只有 current_allocated / driver_allocated
+        stats.update({
+            "mem/device_type": "mps",
+            "mem/mps_alloc_gb": torch.mps.current_allocated_memory() / 1024**3,
+            "mem/mps_driver_alloc_gb": torch.mps.driver_allocated_memory() / 1024**3,
+        })
+        # 可选：清空 MPS 缓存
+        # torch.mps.empty_cache()
+
+    else:  # cpu
+        stats.update({
+            # "mem/device_type": "cpu",
+        })
+
+    return stats
+
+def get_system_stats(device=None):
+    """CPU、系统内存、进程内存，三种设备通用"""
+    vm = psutil.virtual_memory()
+    proc = psutil.Process(os.getpid())
+    stats = {
+        "sys/cpu_percent": psutil.cpu_percent(interval=None),
+        "sys/ram_used_percent": vm.percent,
+        "sys/ram_used_gb": (vm.total - vm.available) / 1024**3,
+        "sys/ram_avail_gb": vm.available / 1024**3,
+        "sys/proc_rss_gb": proc.memory_info().rss / 1024**3,
+        "sys/proc_cpu_percent": proc.cpu_percent(interval=None),
+    }
+    stats.update(get_device_stats(device))
+    return stats
+
 
 # ---------------------- 时间转换 ----------------------
+CN_TZ = ZoneInfo("Asia/Shanghai")  # 定义中国标准时间时区对象。
+
 def dtcn(dt):  # 将时间戳、ISO字符串或datetime转换为中国标准时间。
     if isinstance(dt, (int, float)):  # 数字输入按 Unix 时间戳解释。
         dt = datetime.fromtimestamp(dt, tz=timezone.utc)  # 先构造成 UTC 时间。
@@ -458,13 +555,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
     log_dir = os.path.join(cfg.tblog_dir, "runs")
     os.makedirs(log_dir, exist_ok=True)
     writer = SummaryWriter(log_dir=log_dir)
-    
-    if torch.cuda.is_available():
-        device = "cuda"
-    elif torch.backends.mps.is_available():
-        device = "mps"
-    else:
-        device = "cpu"
+
     # torch.set_num_threads(4)  # 限制PyTorch CPU线程数，避免线程过度竞争。
     print(f"使用设备Device: {device}")
     # ===== 加载 Tiny-ImageNet，筛选 10 类，每类最多 1000 张 =====
@@ -508,7 +599,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
         text_dim=cfg.TinyDiT_TextDim,  # 设置类别条件向量维度。
     ).to(device)  # 将模型参数移动到所选计算设备。
     text_encoder = ToyTextEncoder(num_classes=cfg.num_classes + 1, embed_dim=cfg.text_dim).to(device)  # 建立10类加1个无条件ID的embedding表并放到设备上。
-    diffusion = SimpleDiffusion(T=cfg.T, device=device)  # 创建与训练时间步数匹配的前向噪声表和反向采样器。
+    diffusion = SimpleDiffusion(T=cfg.T, device=device)  # type: ignore # 创建与训练时间步数匹配的前向噪声表和反向采样器。
 
     ema = EMA(model, text_encoder, decay=cfg.ema_decay)  # 为DiT和类别embedding初始化指数移动平均副本。
     params = list(model.parameters()) + list(text_encoder.parameters())  # 合并两个模块的可训练参数供优化器更新。
@@ -583,7 +674,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
                 optimizer.zero_grad()  # 清除上一个批次遗留的梯度。
                 loss.backward()  # 反向传播，计算所有可训练参数的梯度。
-                torch.nn.utils.clip_grad_norm_(params, cfg.clip_norm)  # 对合并参数的梯度范数做裁剪。
+                total_norm =torch.nn.utils.clip_grad_norm_(params, cfg.clip_norm)  # 对合并参数的梯度范数做裁剪。
                 optimizer.step()  # 根据当前梯度执行一次Adam参数更新。
                 scheduler.step()  # 在本次优化后推进学习率调度器一步。
                 ema.update()  # 将新训练权重合并进EMA影子权重。
@@ -591,7 +682,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 total_loss += loss.item() * B  # 按样本数累计批次损失，便于计算样本加权平均值。
                 window_loss += loss.item() * B
                 window_samples += B
-                if gstep % 500 == 0:  # 每500次参数更新输出一次训练状态。
+                if gstep % 2 == 0:  # 每10次参数更新输出一次训练状态。
                     print("-" * 40 + "\n")  # 输出日志分隔线。
                     print(f"1000 Batch {batch_idx + 1}/{len(loader)}: avg_loss = {window_loss / window_samples:.6f}")
                     window_loss = 0.0
@@ -600,14 +691,29 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                         f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch+1} / {cfg.epochs}")  # 接上输出当前学习率和epoch编号。
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")  # 输出当前时间和从训练开始累计的耗时。
                     print("*" * 40 + "\n")  # 输出另一条分隔线以区分日志块。
+                    stats = get_system_stats(device)
+                    
+                    # swanlab.log({
+                    #                     "train/total_loss": total_loss,
+                    #                     "train/lr": scheduler.get_last_lr()[0],
+                    #                     "train/total_grad_norm": total_norm.item(),   # 返回的是 Tensor    # type: ignore
+                    #                     **stats, # type: ignore
+                    #                 }, step=gstep)
 
             avg_loss = total_loss / len(dataset)  # 将本轮样本加权损失除以训练集大小得到平均loss。
             print(f"Epoch {epoch+1} / {cfg.epochs}, avg_loss = {avg_loss:.6f}")  # 输出当前epoch的平均噪声预测损失。
             # progress_bar.update(1)  # 将进度条推进一个完整epoch。
+            stats = get_system_stats(device)
             if writer is not None:
                 writer.add_scalar("train/avg_loss", avg_loss, epoch + 1)
                 writer.add_scalar("train/loss_epoch", avg_loss, epoch + 1)
                 writer.add_scalar("train/lr", scheduler.get_last_lr()[0], gstep)
+                swanlab.log({
+                        "train/avg_loss": avg_loss,
+                        "train/lr": scheduler.get_last_lr()[0],
+                        "train/total_grad_norm": total_norm.item(),   # 返回的是 Tensor    # type: ignore
+                        **stats, # type: ignore
+                    }, step=gstep)
 
 
 
