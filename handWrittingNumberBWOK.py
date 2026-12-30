@@ -275,7 +275,12 @@ def get_cosine_schedule_with_warmup(optimizer, num_warmup_steps, num_training_st
 
 # ---------------------- 训练主函数 ----------------------
 def main():                                                  # 主函数
-    device = "cuda" if torch.cuda.is_available() else "cpu"  # 自动选择设备
+    if torch.cuda.is_available():
+        device = "cuda"
+    elif torch.backends.mps.is_available():
+        device = "mps"
+    else:
+        device = "cpu"
     torch.set_num_threads(4)                                 # 设置 CPU 线程数
 
     transform = transforms.Compose([                         # 图像预处理
