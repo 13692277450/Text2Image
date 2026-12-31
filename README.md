@@ -7,9 +7,13 @@ Very nice, intel 220H cpu does't support xpu training by torch yet, but try to m
 
 step 1:
 sudo apt update
+
 sudo apt install -y intel-opencl-icd intel-level-zero-gpu level-zero
+
 python -m pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/xpu
+
 python -m pip install intel-extension-for-pytorch==2.8.10+xpu --extra-index-url https://pytorch-extension.intel.com/release-whl/stable/xpu/us/
+
 
 step 2:
 

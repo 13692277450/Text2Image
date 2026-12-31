@@ -95,7 +95,7 @@ cfg = Config()
 # 初始化 SwanLab 项目
 swanlab.init(
     # 设置项目名
-    project="Text2Image-Color10GoodsXiaomiCFG64x64",
+    project="Text2Image-Color10GoodsXiaomi64x64NoCFG",
     # mode="local",   # 或 "disabled"
 
     # 设置超参数
@@ -179,8 +179,14 @@ def get_device_stats(device=None):
     返回当前设备的显存/内存占用指标，兼容 xpu / cuda / mps / cpu。
     """
     assert device is not None
-    device_type = device.type
-
+    device_type = device.type if isinstance(device, torch.device) else str(device)
+    # 或者
+    if isinstance(device, torch.device):
+        device_type = device.type
+        idx = device.index
+    else:
+        device_type = str(device).split(":")[0]  # "xpu" / "cuda"
+        idx = None
     if device_type == "xpu":
         idx = device.index if device.index is not None else torch.xpu.current_device()
         stats.update({
@@ -225,7 +231,6 @@ def get_device_stats(device=None):
         stats.update({
             "mem/device_type": "cpu",
         })
-
     return stats
 def get_system_stats(device=None):
     """CPU、系统内存、进程内存，三种设备通用"""
@@ -241,7 +246,6 @@ def get_system_stats(device=None):
     }
     stats.update(get_device_stats(device))
     return stats
-
 # ---------------------- 图像预处理 ----------------------
 transform = transforms.Compose([
     transforms.RandomHorizontalFlip(p=0.5),
@@ -547,6 +551,8 @@ def main():
     else:
         device = "cpu"
     print(f"使用设备Device: {device}")
+    get_system_stats(device)
+
     writer = None
     print_cfg_rich(cfg)
     pauseKey = input("按任意键继续，按 q 退出程序...")

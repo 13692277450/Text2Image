@@ -167,15 +167,32 @@ except Exception:
 
 device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 stats = {}
-        
+
 def get_device_stats(device=None):
     """
-    返回当前设备的显存/内存占用指标，兼容 cuda / mps / cpu。
+    返回当前设备的显存/内存占用指标，兼容 xpu / cuda / mps / cpu。
     """
-    dtype = str(device)
     assert device is not None
-    if device.type == "cuda": # type: ignore
-        idx = device.index if device.index is not None else torch.cuda.current_device() # type: ignore
+    device_type = device.type if isinstance(device, torch.device) else str(device)
+    # 或者
+    if isinstance(device, torch.device):
+        device_type = device.type
+        idx = device.index
+    else:
+        device_type = str(device).split(":")[0]  # "xpu" / "cuda"
+        idx = None
+    if device_type == "xpu":
+        idx = device.index if device.index is not None else torch.xpu.current_device()
+        stats.update({
+            "mem/device_type": "xpu",
+            "mem/xpu_alloc_gb": torch.xpu.memory_allocated(idx) / 1024**3,
+            "mem/xpu_reserved_gb": torch.xpu.memory_reserved(idx) / 1024**3,
+            "mem/xpu_max_alloc_gb": torch.xpu.max_memory_allocated(idx) / 1024**3,
+            "mem/xpu_max_reserved_gb": torch.xpu.max_memory_reserved(idx) / 1024**3,
+        })
+
+    elif device_type == "cuda":
+        idx = device.index if device.index is not None else torch.cuda.current_device()
         stats.update({
             "mem/device_type": "cuda",
             "mem/cuda_alloc_gb": torch.cuda.memory_allocated(idx) / 1024**3,
@@ -184,36 +201,31 @@ def get_device_stats(device=None):
             "mem/cuda_max_reserved_gb": torch.cuda.max_memory_reserved(idx) / 1024**3,
         })
         if HAS_NVML:
-            try:
-                handle = pynvml.nvmlDeviceGetHandleByIndex(idx) # type: ignore
-                mem = pynvml.nvmlDeviceGetMemoryInfo(handle) # pyright: ignore[reportPossiblyUnboundVariable]
-                util = pynvml.nvmlDeviceGetUtilizationRates(handle) # pyright: ignore[reportPossiblyUnboundVariable]
-                stats.update({
-                    "gpu/util_percent": util.gpu,
-                    "gpu/mem_util_percent": util.memory,
-                    "gpu/total_mem_gb": mem.total / 1024**3, # type: ignore
-                    "gpu/used_mem_gb": mem.used / 1024**3, # type: ignore
-                })
-            except Exception:
-                pass
+                    try:
+                        handle = pynvml.nvmlDeviceGetHandleByIndex(idx) # type: ignore
+                        mem = pynvml.nvmlDeviceGetMemoryInfo(handle) # pyright: ignore[reportPossiblyUnboundVariable]
+                        util = pynvml.nvmlDeviceGetUtilizationRates(handle) # pyright: ignore[reportPossiblyUnboundVariable]
+                        stats.update({
+                            "gpu/util_percent": util.gpu,
+                            "gpu/mem_util_percent": util.memory,
+                            "gpu/total_mem_gb": mem.total / 1024**3, # type: ignore
+                            "gpu/used_mem_gb": mem.used / 1024**3, # type: ignore
+                        })
+                    except Exception:
+                        pass
 
-    elif device.type == "mps":
-        # MPS 与 CPU 共享统一内存，只有 current_allocated / driver_allocated
+    elif device_type == "mps":
+        # MPS 没有细粒度的 allocator 统计，用驱动级内存近似
         stats.update({
             "mem/device_type": "mps",
             "mem/mps_alloc_gb": torch.mps.current_allocated_memory() / 1024**3,
-            "mem/mps_driver_alloc_gb": torch.mps.driver_allocated_memory() / 1024**3,
         })
-        # 可选：清空 MPS 缓存
-        # torch.mps.empty_cache()
 
     else:  # cpu
         stats.update({
-            # "mem/device_type": "cpu",
+            "mem/device_type": "cpu",
         })
-
     return stats
-
 def get_system_stats(device=None):
     """CPU、系统内存、进程内存，三种设备通用"""
     vm = psutil.virtual_memory()
