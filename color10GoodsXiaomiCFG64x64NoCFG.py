@@ -170,8 +170,8 @@ try:
 except Exception:
     HAS_NVML = False
     
-device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "xpu" if torch.xpu.is_available() else "cpu")
-
+# device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "xpu" if torch.xpu.is_available() else "cpu")
+device = torch.device("cpu" if torch.xpu.is_available() else "cpu")
 stats = {}
 
 def get_device_stats(device=None):
@@ -542,14 +542,14 @@ def to_device(obj, device):
     return obj
 # ====================== 主函数 ======================
 def main():
-    if torch.cuda.is_available():
-        device = "cuda"
-    elif torch.backends.mps.is_available():
-        device = "mps"
-    elif torch.xpu.is_available():
-        device = "xpu"
-    else:
-        device = "cpu"
+    # if torch.cuda.is_available():
+    #     device = "cuda"
+    # elif torch.backends.mps.is_available():
+    #     device = "mps"
+    # elif torch.xpu.is_available():
+    #     device = "xpu"
+    # else:
+    #     device = "cpu"
     print(f"使用设备Device: {device}")
     get_system_stats(device)
 

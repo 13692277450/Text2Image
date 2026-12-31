@@ -3,7 +3,7 @@ Learn Text2Image AI technology
 
 Before run test_model, pls remove CCP first then there is not error any more. pls dont heistate contact with me if you have any question or good idea or help support.
 
-Very nice, intel 220H cpu does't support xpu int64 -> float32 by torch yet, but try to modify training calculate device from xpu to cpu then back to xpu solved this issue, now this core GPU can training LLM with XPU now! nice! share solution with you:
+Good experience, intel 220H cpu does't support xpu int64 -> float32 by torch yet, but try to modify training calculate device from xpu to cpu then back to xpu solved this issue, now this core GPU can training LLM with XPU now! nice! share solution with you:
 
 step 1:
 sudo apt update
@@ -43,7 +43,7 @@ class SimpleDiffusion:
             alpha_bar = self.alpha_bar_cpu[t_idx].to(x.device)
                 self.alpha_bar_cpu[int(seq[i + 1].item())].to(x.device)
 
-Sure, there is a little bit performance loss but compare with pure CPU training, the training speed already prompt 10 times faster.
+Sure, there is a little bit performance loss but compare with pure CPU training, the training speed prompted several times faster already.
 
 ![alt text](image-1.png)
 
