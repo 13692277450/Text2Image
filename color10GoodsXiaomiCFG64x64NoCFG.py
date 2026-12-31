@@ -53,11 +53,11 @@ class Config():
     img_ch = 3
     transform_resize = 64
     num_classes = 201
-    num_workers = 1
+    num_workers = 6
 
     # ===================== 训练 =====================
     T = 1000
-    batch_size = 64
+    batch_size = 156
     epochs = 500
     lr = 3e-4
     warmup_ratio = 0.01
@@ -77,7 +77,7 @@ class Config():
     test_step = 2500
     class_names = [f"class_{i}" for i in range(num_classes)]
     preview_classes = list(range(0, num_classes, 20))
-    swanlabEnable = False
+    swanlabEnable = True
 
     # ===================== 路径 =====================
     ckpt_dir = "./"
@@ -93,19 +93,19 @@ cfg = Config()
 # ---------------------- Swanlab 配置项目 ----------------------
 
 # 初始化 SwanLab 项目
-# swanlab.init(
-#     # 设置项目名
-#     project="Text2Image-Color10GoodsXiaomiCFG64x64",
-#     # mode="local",   # 或 "disabled"
+swanlab.init(
+    # 设置项目名
+    project="Text2Image-Color10GoodsXiaomiCFG64x64",
+    # mode="local",   # 或 "disabled"
 
-#     # 设置超参数
-#     config={
-#         "learning_rate": cfg.lr,
-#         "architecture": "ViT",
-#         "dataset": "FinshionMNIST",
-#         "epochs": cfg.epochs,
-#     }
-# )
+    # 设置超参数
+    config={
+        "learning_rate": cfg.lr,
+        "architecture": "ViT",
+        "dataset": "FinshionMNIST",
+        "epochs": cfg.epochs,
+    }
+)
 # ---------------------- 打印cfg表格 ----------------------
 def print_cfg_rich(cfg):
     table = Table(title="Parameters Config", show_lines=True, style="green")
@@ -298,8 +298,8 @@ class SinusoidalTimeEmbedding(nn.Module):
     def __init__(self, dim):
         super().__init__()
         self.dim = dim
-        # 预先在 CPU 算好 freqs，注册为 buffer，避免每次 forward 重建
         half = dim // 2
+
         freqs = torch.exp(
             -torch.log(torch.tensor(10000.0))
             * torch.arange(0, half, dtype=torch.float32) / half
@@ -307,30 +307,28 @@ class SinusoidalTimeEmbedding(nn.Module):
         self.register_buffer("freqs", freqs)
 
     def forward(self, t):
-        # 显式转 float32，避免 int64 * float32 的隐式提升
-        t_f = t.to(dtype=torch.float32)
-        freqs = self.freqs.to(device=t_f.device, dtype=torch.float32)
-        args = t_f[:, None] * freqs[None, :] # type: ignore
-        emb = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
-        if self.dim % 2 == 1:
-            emb = torch.cat([emb, torch.zeros_like(emb[:, :1])], dim=-1)
-        return emb
-# class SinusoidalTimeEmbedding(nn.Module):
-#     def __init__(self, dim):
-#         super().__init__()
-#         self.dim = dim
+        # 用模型参数设备作为目标设备，避免 t 本身在 CPU 时误判
+        device = self.freqs.device
 
-#     def forward(self, t):
-#         half = self.dim // 2
-#         freqs = torch.exp(
-#             -torch.log(torch.tensor(10000.0))
-#             * torch.arange(0, half, dtype=torch.float32) / half
-#         ).to(t.device)
-#         args = t[:, None] * freqs[None, :]
-#         emb = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
-#         if self.dim % 2 == 1:
-#             emb = torch.cat([emb, torch.zeros_like(emb[:, :1])], dim=-1)
-#         return emb
+        # XPU 上直接 int64 -> float32 会触发 UR error，
+        # 所以先在 CPU 转换，再搬到目标设备。
+        t_f = t.detach().cpu().to(dtype=torch.float32)
+        t_f = t_f.to(device=device)
+
+        freqs = self.freqs.to(device=device, dtype=torch.float32) # type: ignore
+        args = t_f[:, None] * freqs[None, :] # type: ignore
+
+        emb = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
+
+        if self.dim % 2 == 1:
+            emb = torch.cat([
+                emb,
+                torch.zeros_like(emb[:, :1], device=device) # type: ignore
+            ], dim=-1)
+
+        return emb
+
+
 
 # ---------------------- DiT Block ----------------------
 class DiTBlock(nn.Module):
@@ -431,9 +429,11 @@ class SimpleDiffusion:
         self.beta = torch.linspace(beta_start, beta_end, T, device=device)
         self.alpha = 1 - self.beta
         self.alpha_bar = torch.cumprod(self.alpha, dim=0)
+        self.alpha_bar_cpu = self.alpha_bar.detach().cpu()
 
     def add_noise(self, x0, t):
-        a_bar = self.alpha_bar[t][:, None, None, None]
+        t_cpu = t.detach().to("cpu", dtype=torch.long)
+        a_bar = self.alpha_bar_cpu[t_cpu].to(x0.device)[:, None, None, None]
         noise = torch.randn_like(x0)
         xt = torch.sqrt(a_bar) * x0 + torch.sqrt(1 - a_bar) * noise
         return xt, noise
@@ -442,13 +442,16 @@ class SimpleDiffusion:
     def ddim_sample(self, model, text_emb, shape, steps=100, eta=0.0):
         B = shape[0]
         x = torch.randn(shape, device=self.device)
-        seq = torch.linspace(self.T - 1, 0, steps, dtype=torch.long, device=self.device)
+        seq = torch.linspace(self.T - 1, 0, steps, dtype=torch.long)
         for i in range(steps):
-            t = seq[i]
-            t_batch = torch.full((B,), int(t), device=self.device, dtype=torch.long)
+            t_idx = int(seq[i].item())
+            t_batch = torch.full((B,), float(t_idx), device=self.device, dtype=torch.float32)
             pred_noise = model(x, t_batch, text_emb)
-            alpha_bar = self.alpha_bar[t]
-            alpha_bar_next = self.alpha_bar[seq[i + 1]] if i + 1 < steps else torch.tensor(1.0, device=x.device)
+            alpha_bar = self.alpha_bar_cpu[t_idx].to(x.device)
+            alpha_bar_next = (
+                self.alpha_bar_cpu[int(seq[i + 1].item())].to(x.device)
+                if i + 1 < steps else torch.tensor(1.0, device=x.device)
+            )
             sigma = eta * torch.sqrt(torch.clamp(
                 (1 - alpha_bar_next) / (1 - alpha_bar) * (1 - alpha_bar / alpha_bar_next), min=0.0
             ))
@@ -615,6 +618,7 @@ def main():
         model.train()
         text_encoder.train()
         start_epoch = 0
+        total_grad_norm = 0.0
 
         if cfg.resume_train:
             print("恢复训练模型 Starting...")
@@ -626,7 +630,7 @@ def main():
             if not os.path.exists(resume_path):
                 raise FileNotFoundError(f"No checkpoint found to resume from in {cfg.train_saved_model_name}")
             print(f"Resume from {resume_path}")
-            ckpt = torch.load(resume_path, map_location="cpu", weights_only=False)
+            ckpt = torch.load(resume_path, map_location=device, weights_only=False)
             
             model.load_state_dict(ckpt["model"], strict=True)
             text_encoder.load_state_dict(ckpt["text_encoder"], strict=True)
@@ -637,8 +641,6 @@ def main():
             ema.shadow = ckpt["ema"]
             if "ema_text" in ckpt:
                 ema.shadow_text = ckpt["ema_text"]
-            model.to("xpu")
-            text_encoder.to("xpu")
 
             resume_data = [[start_epoch, gstep, total_steps, steps_per_epoch, resume_path]]
             headers = ["Resum Epoch", "Resume Gstep", "Total Steps", "Steps per Epoch", "Resume Path"]
@@ -655,16 +657,21 @@ def main():
 
                 B = x.size(0)
                 # 去掉 CFG 的条件丢弃：直接使用真实标签
-                t = torch.randint(0, cfg.T, (B,), device=device, dtype=torch.long)
+                t = torch.randint(0, cfg.T, (B,), device="cpu", dtype=torch.long).to(device)
+              
+
+                
                 xt, noise = diffusion.add_noise(x, t)
                 text_emb = text_encoder(labels)
-
+                # print("x:", x.device)
+                # print("t:", t.device)
+                # print("text_emb:", text_emb.device)
                 pred = model(xt, t, text_emb)
                 loss = F.mse_loss(pred, noise)
 
                 optimizer.zero_grad()
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(params, cfg.clip_norm)
+                total_grad_norm =torch.nn.utils.clip_grad_norm_(params, cfg.clip_norm)
                 optimizer.step()
                 scheduler.step()
                 ema.update()
@@ -673,17 +680,17 @@ def main():
                 window_loss += loss.item() * B
                 window_samples += B
 
-                if gstep % 2== 0:
+                if gstep % 20== 0:
                     print("-" * 40 + "\n")
-                    print(f"200 Batch {batch_idx + 1}/{len(loader)}: gstep 200 avg_loss = {window_loss / window_samples:.6f}")
+                    print(f"Batch {batch_idx + 1}/{len(loader)} || gstep avg_loss = {window_loss / max(window_samples, 1):.6f}")
                     window_loss = 0.0
                     window_samples = 0
-                    print(f"gStep: {gstep}/{total_steps} loss: {loss.item():.6f} "
-                        f"LR: {scheduler.get_last_lr()[0]:.6f} epoch:{epoch+1} / {cfg.epochs}")
+                    print(f"gStep: {gstep}/{total_steps} || loss: {loss.item():.6f} || " 
+                        f"LR: {scheduler.get_last_lr()[0]:.6f}  || epoch:{epoch+1} / {cfg.epochs}")
                     print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")
                     print("*" * 40 + "\n")
                     if writer is not None:
-                                    writer.add_scalar("train/window_avg_loss", window_loss / window_samples, epoch + 1)
+                                    writer.add_scalar("train/window_avg_loss", window_loss / max(window_samples, 1), epoch + 1)
                                     writer.add_scalar("train/gstep_loss", loss.item(), gstep)
                                     writer.add_scalar("train/gstep_lr", scheduler.get_last_lr()[0], gstep)
 
@@ -698,7 +705,7 @@ def main():
                 swanlab.log({
                         "train/avg_loss": avg_loss,
                         "train/lr": scheduler.get_last_lr()[0],
-                        "train/total_grad_norm": total_norm.item(),   # 返回的是 Tensor    # type: ignore
+                        "train/total_grad_norm": total_grad_norm.item(),   # 返回的是 Tensor    # type: ignore
                         **stats, # type: ignore
                     }, step=gstep)
 
