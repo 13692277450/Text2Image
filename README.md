@@ -3,7 +3,7 @@ Learn Text2Image AI technology
 
 Before run test_model, pls remove CCP first then there is not error any more. pls dont heistate contact with me if you have any question or good idea or help support.
 
-Very nice, intel 220H cpu does't support xpu training by torch yet, but try to modify training precious calculate device from xpu to cpu then back to xpu solved this issue, now this core GPU can training LLM with XPU now! nice! share solution with you:
+Very nice, intel 220H cpu does't support xpu int64 -> float32 by torch yet, but try to modify training calculate device from xpu to cpu then back to xpu solved this issue, now this core GPU can training LLM with XPU now! nice! share solution with you:
 
 step 1:
 sudo apt update
