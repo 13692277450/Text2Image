@@ -69,8 +69,12 @@ def main():
 
 
 if __name__ == "__main__":
+    import torch
+    print(torch.xpu.is_available())  # 应返回 True
+    print(torch.xpu.get_device_name(0))  # 应显示 Arc 140T 或类似名称
     try:
-        main()
+        pass
+        # main()
     except KeyboardInterrupt:
         print("\n已退出。")
     except Exception as e:

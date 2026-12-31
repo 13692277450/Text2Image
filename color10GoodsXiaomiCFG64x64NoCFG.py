@@ -43,8 +43,8 @@ torch.cuda.manual_seed_all(44)
 
 class Config():
     # ===================== 运行模式 =====================
-    train_model = False
-    test_model = True
+    train_model = True
+    test_model = False
     resume_train = False
     CCP = False
 
@@ -57,7 +57,7 @@ class Config():
 
     # ===================== 训练 =====================
     T = 1000
-    batch_size = 128
+    batch_size = 64
     epochs = 500
     lr = 3e-4
     warmup_ratio = 0.01
@@ -77,12 +77,14 @@ class Config():
     test_step = 2500
     class_names = [f"class_{i}" for i in range(num_classes)]
     preview_classes = list(range(0, num_classes, 20))
+    swanlabEnable = False
 
     # ===================== 路径 =====================
     ckpt_dir = "./"
     os.makedirs(ckpt_dir, exist_ok=True)
     train_saved_model_name = "tiny-imagenet_64x64color_dit_nocfg.pth"
-    test_model_name = "epoch_199_tiny-imagenet_64x64color_dit_cfg.pth"
+    resume_train_model_name = "epoch_249_tiny-imagenet_64x64color_dit_cfg.pth"
+    test_model_name = "epoch_249_tiny-imagenet_64x64color_dit_cfg.pth"
     ckpt_path = os.path.join(ckpt_dir, train_saved_model_name)
     tblog_dir = os.path.join("./", "tb_logs")
     os.makedirs(tblog_dir, exist_ok=True)
@@ -91,18 +93,19 @@ cfg = Config()
 # ---------------------- Swanlab 配置项目 ----------------------
 
 # 初始化 SwanLab 项目
-swanlab.init(
-    # 设置项目名
-    project="Text2Image-Color10GoodsXiaomiCFG64x64",
-    
-    # 设置超参数
-    config={
-        "learning_rate": cfg.lr,
-        "architecture": "ViT",
-        "dataset": "FinshionMNIST",
-        "epochs": cfg.epochs,
-    }
-)
+# swanlab.init(
+#     # 设置项目名
+#     project="Text2Image-Color10GoodsXiaomiCFG64x64",
+#     # mode="local",   # 或 "disabled"
+
+#     # 设置超参数
+#     config={
+#         "learning_rate": cfg.lr,
+#         "architecture": "ViT",
+#         "dataset": "FinshionMNIST",
+#         "epochs": cfg.epochs,
+#     }
+# )
 # ---------------------- 打印cfg表格 ----------------------
 def print_cfg_rich(cfg):
     table = Table(title="Parameters Config", show_lines=True, style="green")
@@ -159,24 +162,37 @@ def printTable(data, headers):
 
 # ---------------------- 系统统计 ----------------------
 
+# 设备选择：优先 XPU，其次 CUDA，再次 MPS，最后 CPU
 try:
     import pynvml
     pynvml.nvmlInit()
     HAS_NVML = True
 except Exception:
     HAS_NVML = False
+    
+device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "xpu" if torch.xpu.is_available() else "cpu")
 
-device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 stats = {}
-        
+
 def get_device_stats(device=None):
     """
-    返回当前设备的显存/内存占用指标，兼容 cuda / mps / cpu。
+    返回当前设备的显存/内存占用指标，兼容 xpu / cuda / mps / cpu。
     """
-    dtype = str(device)
     assert device is not None
-    if device.type == "cuda": # type: ignore
-        idx = device.index if device.index is not None else torch.cuda.current_device() # type: ignore
+    device_type = device.type
+
+    if device_type == "xpu":
+        idx = device.index if device.index is not None else torch.xpu.current_device()
+        stats.update({
+            "mem/device_type": "xpu",
+            "mem/xpu_alloc_gb": torch.xpu.memory_allocated(idx) / 1024**3,
+            "mem/xpu_reserved_gb": torch.xpu.memory_reserved(idx) / 1024**3,
+            "mem/xpu_max_alloc_gb": torch.xpu.max_memory_allocated(idx) / 1024**3,
+            "mem/xpu_max_reserved_gb": torch.xpu.max_memory_reserved(idx) / 1024**3,
+        })
+
+    elif device_type == "cuda":
+        idx = device.index if device.index is not None else torch.cuda.current_device()
         stats.update({
             "mem/device_type": "cuda",
             "mem/cuda_alloc_gb": torch.cuda.memory_allocated(idx) / 1024**3,
@@ -185,36 +201,32 @@ def get_device_stats(device=None):
             "mem/cuda_max_reserved_gb": torch.cuda.max_memory_reserved(idx) / 1024**3,
         })
         if HAS_NVML:
-            try:
-                handle = pynvml.nvmlDeviceGetHandleByIndex(idx) # type: ignore
-                mem = pynvml.nvmlDeviceGetMemoryInfo(handle) # pyright: ignore[reportPossiblyUnboundVariable]
-                util = pynvml.nvmlDeviceGetUtilizationRates(handle) # pyright: ignore[reportPossiblyUnboundVariable]
-                stats.update({
-                    "gpu/util_percent": util.gpu,
-                    "gpu/mem_util_percent": util.memory,
-                    "gpu/total_mem_gb": mem.total / 1024**3, # type: ignore
-                    "gpu/used_mem_gb": mem.used / 1024**3, # type: ignore
-                })
-            except Exception:
-                pass
+                    try:
+                        handle = pynvml.nvmlDeviceGetHandleByIndex(idx) # type: ignore
+                        mem = pynvml.nvmlDeviceGetMemoryInfo(handle) # pyright: ignore[reportPossiblyUnboundVariable]
+                        util = pynvml.nvmlDeviceGetUtilizationRates(handle) # pyright: ignore[reportPossiblyUnboundVariable]
+                        stats.update({
+                            "gpu/util_percent": util.gpu,
+                            "gpu/mem_util_percent": util.memory,
+                            "gpu/total_mem_gb": mem.total / 1024**3, # type: ignore
+                            "gpu/used_mem_gb": mem.used / 1024**3, # type: ignore
+                        })
+                    except Exception:
+                        pass
 
-    elif device.type == "mps":
-        # MPS 与 CPU 共享统一内存，只有 current_allocated / driver_allocated
+    elif device_type == "mps":
+        # MPS 没有细粒度的 allocator 统计，用驱动级内存近似
         stats.update({
             "mem/device_type": "mps",
             "mem/mps_alloc_gb": torch.mps.current_allocated_memory() / 1024**3,
-            "mem/mps_driver_alloc_gb": torch.mps.driver_allocated_memory() / 1024**3,
         })
-        # 可选：清空 MPS 缓存
-        # torch.mps.empty_cache()
 
     else:  # cpu
         stats.update({
-            # "mem/device_type": "cpu",
+            "mem/device_type": "cpu",
         })
 
     return stats
-
 def get_system_stats(device=None):
     """CPU、系统内存、进程内存，三种设备通用"""
     vm = psutil.virtual_memory()
@@ -286,18 +298,39 @@ class SinusoidalTimeEmbedding(nn.Module):
     def __init__(self, dim):
         super().__init__()
         self.dim = dim
-
-    def forward(self, t):
-        half = self.dim // 2
+        # 预先在 CPU 算好 freqs，注册为 buffer，避免每次 forward 重建
+        half = dim // 2
         freqs = torch.exp(
             -torch.log(torch.tensor(10000.0))
             * torch.arange(0, half, dtype=torch.float32) / half
-        ).to(t.device)
-        args = t[:, None] * freqs[None, :]
+        )
+        self.register_buffer("freqs", freqs)
+
+    def forward(self, t):
+        # 显式转 float32，避免 int64 * float32 的隐式提升
+        t_f = t.to(dtype=torch.float32)
+        freqs = self.freqs.to(device=t_f.device, dtype=torch.float32)
+        args = t_f[:, None] * freqs[None, :] # type: ignore
         emb = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
         if self.dim % 2 == 1:
             emb = torch.cat([emb, torch.zeros_like(emb[:, :1])], dim=-1)
         return emb
+# class SinusoidalTimeEmbedding(nn.Module):
+#     def __init__(self, dim):
+#         super().__init__()
+#         self.dim = dim
+
+#     def forward(self, t):
+#         half = self.dim // 2
+#         freqs = torch.exp(
+#             -torch.log(torch.tensor(10000.0))
+#             * torch.arange(0, half, dtype=torch.float32) / half
+#         ).to(t.device)
+#         args = t[:, None] * freqs[None, :]
+#         emb = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
+#         if self.dim % 2 == 1:
+#             emb = torch.cat([emb, torch.zeros_like(emb[:, :1])], dim=-1)
+#         return emb
 
 # ---------------------- DiT Block ----------------------
 class DiTBlock(nn.Module):
@@ -491,8 +524,26 @@ def collate_fn(batch):
     labels = torch.tensor(labels, dtype=torch.long)
     return images, labels
 
+# ---------------------- 辅助：将对象移动到指定设备 ----------------------
+def to_device(obj, device):
+    if torch.is_tensor(obj):
+        return obj.to(device)
+    if isinstance(obj, dict):
+        return {k: to_device(v, device) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(to_device(v, device) for v in obj)
+    return obj
 # ====================== 主函数 ======================
 def main():
+    if torch.cuda.is_available():
+        device = "cuda"
+    elif torch.backends.mps.is_available():
+        device = "mps"
+    elif torch.xpu.is_available():
+        device = "xpu"
+    else:
+        device = "cpu"
+    print(f"使用设备Device: {device}")
     writer = None
     print_cfg_rich(cfg)
     pauseKey = input("按任意键继续，按 q 退出程序...")
@@ -502,13 +553,7 @@ def main():
     os.makedirs(log_dir, exist_ok=True)
     writer = SummaryWriter(log_dir=log_dir)
 
-    if torch.cuda.is_available():
-        device = "cuda"
-    elif torch.backends.mps.is_available():
-        device = "mps"
-    else:
-        device = "cpu"
-    print(f"使用设备Device: {device}")
+  
 
     print("加载 Tiny-ImageNet 数据集...")
     full_ds = load_dataset("zh-plus/tiny-imagenet", split="train", cache_dir="./cache")
@@ -577,10 +622,12 @@ def main():
             if checkpoint_files:
                 resume_path = max(checkpoint_files, key=lambda path: int(os.path.basename(path).split("_")[1]))
             else:
-                resume_path = cfg.train_saved_model_name
+                resume_path = cfg.resume_train_model_name
             if not os.path.exists(resume_path):
                 raise FileNotFoundError(f"No checkpoint found to resume from in {cfg.train_saved_model_name}")
-            ckpt = torch.load(resume_path, map_location=device, weights_only=False)
+            print(f"Resume from {resume_path}")
+            ckpt = torch.load(resume_path, map_location="cpu", weights_only=False)
+            
             model.load_state_dict(ckpt["model"], strict=True)
             text_encoder.load_state_dict(ckpt["text_encoder"], strict=True)
             optimizer.load_state_dict(ckpt["optimizer"])
@@ -590,6 +637,9 @@ def main():
             ema.shadow = ckpt["ema"]
             if "ema_text" in ckpt:
                 ema.shadow_text = ckpt["ema_text"]
+            model.to("xpu")
+            text_encoder.to("xpu")
+
             resume_data = [[start_epoch, gstep, total_steps, steps_per_epoch, resume_path]]
             headers = ["Resum Epoch", "Resume Gstep", "Total Steps", "Steps per Epoch", "Resume Path"]
             print("\n")
@@ -623,7 +673,7 @@ def main():
                 window_loss += loss.item() * B
                 window_samples += B
 
-                if gstep % 200 == 0:
+                if gstep % 2== 0:
                     print("-" * 40 + "\n")
                     print(f"200 Batch {batch_idx + 1}/{len(loader)}: gstep 200 avg_loss = {window_loss / window_samples:.6f}")
                     window_loss = 0.0
@@ -639,17 +689,18 @@ def main():
 
             avg_loss = total_loss / len(dataset)
             print(f"Epoch {epoch+1} / {cfg.epochs}, avg_loss = {avg_loss:.6f}")
-            stats = get_system_stats(device)
             if writer is not None:
                 writer.add_scalar("train/epoch_avg_loss", avg_loss, epoch + 1)
                 writer.add_scalar("train/loss_epoch", avg_loss, epoch + 1)
                 writer.add_scalar("train/epoch_lr", scheduler.get_last_lr()[0], gstep)
-            swanlab.log({
-                    "train/avg_loss": avg_loss,
-                    "train/lr": scheduler.get_last_lr()[0],
-                    "train/total_grad_norm": total_norm.item(),   # 返回的是 Tensor    # type: ignore
-                    **stats, # type: ignore
-                }, step=gstep)
+            if cfg.swanlabEnable:
+                stats = get_system_stats(device)
+                swanlab.log({
+                        "train/avg_loss": avg_loss,
+                        "train/lr": scheduler.get_last_lr()[0],
+                        "train/total_grad_norm": total_norm.item(),   # 返回的是 Tensor    # type: ignore
+                        **stats, # type: ignore
+                    }, step=gstep)
 
             if (epoch + 1) % 50 == 0:
                 torch.save({
