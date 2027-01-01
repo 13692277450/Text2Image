@@ -53,11 +53,11 @@ class Config():
     img_ch = 3
     transform_resize = 64
     num_classes = 201
-    num_workers = 6
+    num_workers = 1
 
     # ===================== 训练 =====================
     T = 1000
-    batch_size = 156
+    batch_size = 164
     epochs = 500
     lr = 3e-4
     warmup_ratio = 0.01
@@ -77,7 +77,7 @@ class Config():
     test_step = 2500
     class_names = [f"class_{i}" for i in range(num_classes)]
     preview_classes = list(range(0, num_classes, 20))
-    swanlabEnable = True
+    swanlabEnable = False
 
     # ===================== 路径 =====================
     ckpt_dir = "./"
@@ -93,19 +93,19 @@ cfg = Config()
 # ---------------------- Swanlab 配置项目 ----------------------
 
 # 初始化 SwanLab 项目
-swanlab.init(
-    # 设置项目名
-    project="Text2Image-Color10GoodsXiaomi64x64NoCFG",
-    # mode="local",   # 或 "disabled"
+# swanlab.init(
+#     # 设置项目名
+#     project="Text2Image-Color10GoodsXiaomi64x64NoCFG",
+#     # mode="local",   # 或 "disabled"
 
-    # 设置超参数
-    config={
-        "learning_rate": cfg.lr,
-        "architecture": "ViT",
-        "dataset": "FinshionMNIST",
-        "epochs": cfg.epochs,
-    }
-)
+#     # 设置超参数
+#     config={
+#         "learning_rate": cfg.lr,
+#         "architecture": "ViT",
+#         "dataset": "FinshionMNIST",
+#         "epochs": cfg.epochs,
+#     }
+# )
 # ---------------------- 打印cfg表格 ----------------------
 def print_cfg_rich(cfg):
     table = Table(title="Parameters Config", show_lines=True, style="green")
@@ -170,8 +170,8 @@ try:
 except Exception:
     HAS_NVML = False
     
-# device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "xpu" if torch.xpu.is_available() else "cpu")
-device = torch.device("cpu" if torch.xpu.is_available() else "cpu")
+device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "xpu" if torch.xpu.is_available() else "cpu")
+# device = torch.device("cpu" if torch.xpu.is_available() else "cpu")
 stats = {}
 
 def get_device_stats(device=None):
@@ -551,7 +551,7 @@ def main():
     # else:
     #     device = "cpu"
     print(f"使用设备Device: {device}")
-    get_system_stats(device)
+    # get_system_stats(device)
 
     writer = None
     print_cfg_rich(cfg)
@@ -601,12 +601,11 @@ def main():
         text_dim=cfg.TinyDiT_TextDim,
     ).to(device)
     text_encoder = ToyTextEncoder(num_classes=cfg.num_classes, embed_dim=cfg.text_dim).to(device)
-    diffusion = SimpleDiffusion(T=cfg.T, device=device)
-
+    diffusion = SimpleDiffusion(T=cfg.T, device=device)  # type: ignore
     ema = EMA(model, text_encoder, decay=cfg.ema_decay)
     params = list(model.parameters()) + list(text_encoder.parameters())
     optimizer = torch.optim.Adam(params, lr=cfg.lr)
-
+    
     steps_per_epoch = len(loader)
     total_steps = cfg.epochs * steps_per_epoch
     warmup_steps = int(cfg.warmup_ratio * total_steps)
