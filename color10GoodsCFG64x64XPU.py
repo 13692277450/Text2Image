@@ -221,18 +221,49 @@ class SinusoidalTimeEmbedding(nn.Module):  # 将扩散时间步编码成固定�
     def __init__(self, dim):  # 保存时间嵌入的输出维数。
         super().__init__()  # 初始化模块基类。
         self.dim = dim  # 保存时间嵌入的目标维数。
+        half = dim // 2
 
-    def forward(self, t):  # 根据批次时间步生成正弦位置编码。
-        half = self.dim // 2  # 正弦和余弦各占一半通道。
-        freqs = torch.exp(  # 构造从高频到低频的指数频率序列。
+        freqs = torch.exp(
             -torch.log(torch.tensor(10000.0))
             * torch.arange(0, half, dtype=torch.float32) / half
-        ).to(t.device)
-        args = t[:, None] * freqs[None, :]  # 将每个批次时间步乘以各频率，形成相位矩阵。
-        emb = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)  # 拼接余弦和正弦特征编码时间位置。
-        if self.dim % 2 == 1:  # 奇数目标维度无法由两组等长特征正好填满。
-            emb = torch.cat([emb, torch.zeros_like(emb[:, :1])], dim=-1)  # 追加一个零通道使维度匹配。
-        return emb  # 返回形状为(batch, dim)的时间特征。
+        )
+        self.register_buffer("freqs", freqs, persistent=False)
+
+
+    def forward(self, t):  # 根据批次时间步生成正弦位置编码。
+        # 用模型参数设备作为目标设备，避免 t 本身在 CPU 时误判
+        # device = self.freqs.device
+        # t_f = t.detach().cpu().to(dtype=torch.float32) # xpu 上直接 int64 -> float32 会触发 UR error，所以先在 CPU 转换，再搬到目标设备。
+        # t_f = t_f.to(device=device)
+        # half = self.dim // 2  # 正弦和余弦各占一半通道。
+        # freqs = torch.exp(  # 构造从高频到低频的指数频率序列。
+        #     -torch.log(torch.tensor(10000.0))
+        #     * torch.arange(0, half, dtype=torch.float32) / half
+        # ).to(t.device)
+        # args = t[:, None] * freqs[None, :]  # 将每个批次时间步乘以各频率，形成相位矩阵。
+        # emb = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)  # 拼接余弦和正弦特征编码时间位置。
+        # if self.dim % 2 == 1:  # 奇数目标维度无法由两组等长特征正好填满。
+        #     emb = torch.cat([emb, torch.zeros_like(emb[:, :1])], dim=-1)  # 追加一个零通道使维度匹配。
+        # return emb  # 返回形状为(batch, dim)的时间特征。
+        device = self.freqs.device
+        
+        # XPU 上直接 int64 -> float32 会触发 UR error，
+        # 所以先在 CPU 转换，再搬到目标设备。
+        t_f = t.detach().cpu().to(dtype=torch.float32)
+        t_f = t_f.to(device=device)
+
+        freqs = self.freqs.to(device=device, dtype=torch.float32) # type: ignore
+        args = t_f[:, None] * freqs[None, :] # type: ignore
+
+        emb = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
+
+        if self.dim % 2 == 1:
+            emb = torch.cat([
+                emb,
+                torch.zeros_like(emb[:, :1], device=device) # type: ignore
+            ], dim=-1)
+
+        return emb
 
 
 # ---------------------- DiT Block ----------------------
@@ -336,9 +367,11 @@ class SimpleDiffusion:  # 管理前向加噪日程以及DDIM/CFG反向采样。
         self.beta = torch.linspace(beta_start, beta_end, T, device=device)  # 创建线性增长的每步噪声方差表。
         self.alpha = 1 - self.beta  # 计算每一步保留信号的系数。
         self.alpha_bar = torch.cumprod(self.alpha, dim=0)  # 计算从起点到当前步的累计信号保留比例。
+        self.alpha_bar_cpu = self.alpha_bar.detach().cpu()  # 保存CPU版本的累计信号保留比例，用于内存检查。
 
     def add_noise(self, x0, t):  # 按选定时间步将标准高斯噪声混入干净图像。
-        a_bar = self.alpha_bar[t][:, None, None, None]  # 取每张图对应时间步的累计alpha并扩展到图像维度。
+        t_cpu = t.detach().cpu()
+        a_bar = self.alpha_bar_cpu[t_cpu][:, None, None, None]  # 取每张图对应时间步的累计alpha并扩展到图像维度。
         noise = torch.randn_like(x0)  # 为每张训练图生成同形状标准高斯噪声。
         xt = torch.sqrt(a_bar) * x0 + torch.sqrt(1 - a_bar) * noise  # 按前向扩散公式合成带噪图像。
         return xt, noise  # 同时返回带噪输入和训练目标噪声。
@@ -349,11 +382,11 @@ class SimpleDiffusion:  # 管理前向加噪日程以及DDIM/CFG反向采样。
         x = torch.randn(shape, device=self.device)  # 从纯高斯噪声开始反向生成。
         seq = torch.linspace(self.T - 1, 0, steps, dtype=torch.long, device=self.device)  # 选取从高噪声到低噪声的采样时间步。
         for i in range(steps):  # 逐步估计并移除噪声。
-            t = seq[i]  # 取当前反向采样时间步。
-            t_batch = torch.full((B,), int(t), device=self.device, dtype=torch.long)  # 为批次内每个样本构造相同时间步输入。
+            t_idx = int(seq[i].item())  # 取当前反向采样时间步。
+            t_batch = torch.full((B,), t_idx, device=self.device, dtype=torch.long)  # 为批次内每个样本构造相同时间步输入。
             pred_noise = model(x, t_batch, text_emb)  # 根据当前图像、时间和条件预测噪声。
-            alpha_bar = self.alpha_bar[t]  # 取得当前时间步的累计信号系数。
-            alpha_bar_next = self.alpha_bar[seq[i + 1]] if i + 1 < steps else torch.tensor(1.0, device=x.device)  # 取下一反向步系数，最后一步设为干净图像系数1。
+            alpha_bar = self.alpha_bar_cpu[t_idx].to(x.device)  # 取得当前时间步的累计信号系数。
+            alpha_bar_next = (self.alpha_bar_cpu[int(seq[i + 1].item())].to(x.device) if i + 1 < steps else torch.tensor(1.0, device=x.device)) # 取下一反向步系数，最后一步设为干净图像系数1。
             sigma = eta * torch.sqrt(torch.clamp(  # 计算DDIM随机项的标准差；eta=0时使用确定性采样。
                 (1 - alpha_bar_next) / (1 - alpha_bar) * (1 - alpha_bar / alpha_bar_next), min=0.0  # 将数值误差导致的负值截为0。
             ))
@@ -371,15 +404,15 @@ class SimpleDiffusion:  # 管理前向加噪日程以及DDIM/CFG反向采样。
         x = torch.randn(shape, device=self.device)  # 初始化纯噪声图像状态。
         seq = torch.linspace(self.T - 1, 0, steps, dtype=torch.long, device=self.device)  # 构造反向采样的时间步序列。
         for i in range(steps):  # 遍历每个反向去噪步。
-            t = seq[i]  # 读取当前离散时间步。
-            t_batch = torch.full((B,), int(t), device=self.device, dtype=torch.long)  # 扩展为当前批次的时间条件。
+            t_idx = int(seq[i].item())  # 读取当前离散时间步。
+            t_batch = torch.full((B,), t_idx, device=self.device, dtype=torch.long)  # 扩展为当前批次的时间条件。
 
             pred_cond = model(x, t_batch, text_emb)  # 用目标类别条件预测噪声。
             pred_uncond = model(x, t_batch, uncond_emb)  # 用无条件embedding预测噪声。
             pred_noise = pred_uncond + guidance_scale * (pred_cond - pred_uncond)  # CFG放大条件预测相对无条件预测的方向。
 
-            alpha_bar = self.alpha_bar[t]  # 读取当前步累计信号比例。
-            alpha_bar_next = self.alpha_bar[seq[i + 1]] if i + 1 < steps else torch.tensor(1.0, device=x.device)  # 获取下一个采样点的累计系数。
+            alpha_bar = self.alpha_bar_cpu[t_idx].to(x.device)  # 读取当前步累计信号比例。
+            alpha_bar_next = (self.alpha_bar_cpu[int(seq[i + 1].item())].to(x.device) if i + 1 < steps else torch.tensor(1.0, device=x.device))  # 获取下一个采样点的累计系数。
             sigma = eta * torch.sqrt(torch.clamp(  # 计算DDIM的随机噪声尺度。
                 (1 - alpha_bar_next) / (1 - alpha_bar) * (1 - alpha_bar / alpha_bar_next), min=0.0  # 截断舍入误差造成的负数。
             ))
@@ -795,7 +828,9 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
 
         # 5a. 同噪声 + 不同条件
         print("  --- 5a: 同噪声(1234) + 不同条件 ---")  # 标记比较同一初始噪声下类别条件影响的实验。
-        test_classes = [1, 3, 8, 11]  # 选择飞机、鸟、狗、卡车四个标签做对照。
+        # test_classes = [1, 3, 8, 11]  # 选择飞机、鸟、狗、卡车四个标签做对照。
+        test_classes = [2, 5, 6, 9]  # 选择飞机、鸟、狗、卡车四个标签做对照。
+
         test_classes_names = [cfg.class_names[cls] for cls in test_classes]  # 获取对应类别名称。
         print(f"  测试类别: {test_classes_names}")  # 打印选中的类别名称。
         print(f"  测试类别ID: {test_classes}")  # 打印选中的类别ID。
@@ -884,7 +919,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             else:  # 差异未达到阈值时提示条件效果偏弱。
                 print("  → 条件区分仍偏弱，建议调高 guidance_scale 或增加训练轮数")  # 给出当前诊断逻辑中的后续方向。
         end_time_test = datetime.now()
-        print(f"  测试耗时: {end_time_test - start_time_test}")  # 输出测试耗时。
+        print(f"   输出耗时: {end_time_test - start_time_test}")  # 输出测试耗时。
 
 
 if __name__ == "__main__":  # 仅当文件作为主程序运行时执行训练或测试入口。
