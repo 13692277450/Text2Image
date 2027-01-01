@@ -13,7 +13,6 @@
 from glob import glob
 import os
 
-import swanlab
 os.environ["KMP_DUPLICATE_LIB_OK"] = "True"
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.net"
 from datasets import load_dataset, Dataset

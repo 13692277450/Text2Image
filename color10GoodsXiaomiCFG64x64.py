@@ -688,6 +688,7 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
             writer.close()
     # ==================== 测试（带完整诊断） ====================
     if cfg.test_model:  # 测试开关开启时运行checkpoint加载、诊断和图片生成。
+        start_time_test = datetime.now()
         print("=" * 60)  # 打印测试区块的上边界。
         print("测试模型 Starting...")  # 输出测试开始提示。
         print("=" * 60)  # 打印标题下方分隔线。
@@ -882,6 +883,8 @@ def main():  # 根据开关执行Tiny-ImageNet训练、checkpoint保存或模型
                 print("  → 条件区分良好！")  # 提示生成结果存在一定类别区分。
             else:  # 差异未达到阈值时提示条件效果偏弱。
                 print("  → 条件区分仍偏弱，建议调高 guidance_scale 或增加训练轮数")  # 给出当前诊断逻辑中的后续方向。
+        end_time_test = datetime.now()
+        print(f"  测试耗时: {end_time_test - start_time_test}")  # 输出测试耗时。
 
 
 if __name__ == "__main__":  # 仅当文件作为主程序运行时执行训练或测试入口。
