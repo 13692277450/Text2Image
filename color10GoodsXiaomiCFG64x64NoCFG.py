@@ -53,7 +53,7 @@ class Config():
     img_ch = 3
     transform_resize = 64
     num_classes = 201
-    num_workers = 1
+    num_workers = 8
 
     # ===================== 训练 =====================
     T = 1000
@@ -375,8 +375,8 @@ class DiTBlock(nn.Module):
 # ---------------------- TinyDiT 主干 ----------------------
 class TinyDiT(nn.Module):
     def __init__(self, img_size=cfg.img_size, patch_size=cfg.patch_size, img_ch=cfg.img_ch, dim=cfg.TinyDiT_Dim,
-                 depth=cfg.TinyDiT_Depth, num_heads=cfg.TinyDiT_NumHeads,
-                 time_dim=cfg.TinyDiT_TimeDim, text_dim=cfg.TinyDiT_TextDim):
+                depth=cfg.TinyDiT_Depth, num_heads=cfg.TinyDiT_NumHeads,
+                time_dim=cfg.TinyDiT_TimeDim, text_dim=cfg.TinyDiT_TextDim):
         super().__init__()
         assert img_size % patch_size == 0
         self.img_size = img_size
@@ -615,7 +615,6 @@ def main():
 
     window_loss = 0.0
     window_samples = 0
-    start_time = datetime.now()
 
     # ==================== 训练 ====================
     if cfg.train_model:
@@ -651,21 +650,19 @@ def main():
             headers = ["Resum Epoch", "Resume Gstep", "Total Steps", "Steps per Epoch", "Resume Path"]
             print("\n")
             printTable(resume_data, headers)
-
+        mem_Check()
+        start_time = datetime.now()
         for epoch in range(start_epoch, cfg.epochs):
+            epoch_start_time = datetime.now()
             total_loss = 0.0
-            mem_Check()
-
             for batch_idx, (x, labels) in enumerate(loader):
+                batch_start_time = datetime.now()
                 x = x.to(device)
                 labels = labels.to(device)
 
                 B = x.size(0)
                 # 去掉 CFG 的条件丢弃：直接使用真实标签
-                t = torch.randint(0, cfg.T, (B,), device="cpu", dtype=torch.long).to(device)
-              
-
-                
+                t = torch.randint(0, cfg.T, (B,), device="cpu", dtype=torch.long).to(device) # cpu to xpu
                 xt, noise = diffusion.add_noise(x, t)
                 text_emb = text_encoder(labels)
                 # print("x:", x.device)
@@ -692,28 +689,21 @@ def main():
                     window_samples = 0
                     print(f"gStep: {gstep}/{total_steps} || loss: {loss.item():.6f} || " 
                         f"LR: {scheduler.get_last_lr()[0]:.6f}  || epoch:{epoch+1} / {cfg.epochs}")
-                    print(f"Time now: {datetime.now()} || Time spend: {datetime.now() - start_time}\n")
+                    print(f"Time now: {datetime.now()} || Total Time spend: {datetime.now() - start_time}\n")
+                    print(f"Single Batch Time spend: {datetime.now() - batch_start_time}\n")
                     print("*" * 40 + "\n")
+                    before_tb_start_time = datetime.now()
                     if writer is not None:
                                     writer.add_scalar("train/window_avg_loss", window_loss / max(window_samples, 1), epoch + 1)
                                     writer.add_scalar("train/gstep_loss", loss.item(), gstep)
                                     writer.add_scalar("train/gstep_lr", scheduler.get_last_lr()[0], gstep)
-
+                                    writer.add_scalar("train/total_grad_norm", total_grad_norm.item(), gstep)
+                                    print(f"After Tensorboard Time spend: {datetime.now() - before_tb_start_time}\n")
+            print(f"Epoch {epoch+1} / {cfg.epochs}, Time spend: {datetime.now() - epoch_start_time}\n")
             avg_loss = total_loss / len(dataset)
             print(f"Epoch {epoch+1} / {cfg.epochs}, avg_loss = {avg_loss:.6f}")
             if writer is not None:
                 writer.add_scalar("train/epoch_avg_loss", avg_loss, epoch + 1)
-                writer.add_scalar("train/loss_epoch", avg_loss, epoch + 1)
-                writer.add_scalar("train/epoch_lr", scheduler.get_last_lr()[0], gstep)
-            if cfg.swanlabEnable:
-                stats = get_system_stats(device)
-                swanlab.log({
-                        "train/avg_loss": avg_loss,
-                        "train/lr": scheduler.get_last_lr()[0],
-                        "train/total_grad_norm": total_grad_norm.item(),   # 返回的是 Tensor    # type: ignore
-                        **stats, # type: ignore
-                    }, step=gstep)
-
             if (epoch + 1) % 50 == 0:
                 torch.save({
                     "model": model.state_dict(),
